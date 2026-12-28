@@ -45,6 +45,56 @@ type WorkersAiRun = (
   },
 ) => Promise<unknown>;
 
+type WorkersAiInput = Parameters<WorkersAiRun>[1];
+
+// Workers AI from outside Cloudflare: the same models over its web API. Used
+// when the Node server runs with LLM_PROVIDER=workers-ai, where there is no
+// AI binding. Needs CLOUDFLARE_ACCOUNT_ID and WORKERS_AI_API_TOKEN (a token
+// that may only run Workers AI). The reply's `result` has the same shape the
+// binding returns.
+export async function workersAiOverHttp(
+  model: string,
+  input: WorkersAiInput,
+  fetchImpl: typeof fetch = fetch,
+): Promise<unknown> {
+  const account = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
+  const token = process.env.WORKERS_AI_API_TOKEN?.trim();
+  if (!account || !token) {
+    throw new Error(
+      "Workers AI needs CLOUDFLARE_ACCOUNT_ID and WORKERS_AI_API_TOKEN on the Node server",
+    );
+  }
+  // The model id keeps its slashes: @cf/meta/... is part of the path.
+  const url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(account)}/ai/run/${model}`;
+  const response = await fetchImpl(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(input),
+    signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
+  });
+  let body: unknown = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+  const envelope =
+    body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  if (!response.ok || envelope.success !== true) {
+    // Cloudflare's own error text only. The token is never part of it.
+    const first = Array.isArray(envelope.errors) ? envelope.errors[0] : undefined;
+    const detail =
+      first && typeof first === "object" && typeof (first as { message?: unknown }).message === "string"
+        ? `: ${(first as { message: string }).message}`
+        : "";
+    throw new Error(`Workers AI request failed (HTTP ${response.status})${detail}`);
+  }
+  return envelope.result;
+}
+
 type OllamaChat = (args: {
   model: string;
   messages: ChatTurn[];
@@ -78,7 +128,9 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   });
 }
 
-// One chat completion. Workers AI on the Worker, Ollama under Node.
+// One chat completion. Workers AI on the Worker (through its binding), and
+// under Node either Ollama or, with LLM_PROVIDER=workers-ai, Workers AI over
+// its web API.
 // Callers must not send ledger rows. Categorization gets unknown merchant
 // names. Queries get the question and the previous intent only.
 export async function completeChat(
@@ -90,10 +142,12 @@ export async function completeChat(
   if (llmProvider() === "workers-ai") {
     const run =
       deps?.workersAi ??
-      (async (model, input) => {
-        const { env } = await import("cloudflare:workers");
-        return env.AI.run(model, input);
-      });
+      (onWorkers()
+        ? async (model, input) => {
+            const { env } = await import("cloudflare:workers");
+            return env.AI.run(model, input);
+          }
+        : (model, input) => workersAiOverHttp(model, input));
     const result = await withTimeout(
       run(workersAiModel(), {
         messages,
