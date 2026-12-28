@@ -1,0 +1,112 @@
+# Running the finance app on the Vultr server
+
+The API and the web UI on the same small server that runs Heimdall and Cap Court, under one name, behind Cloudflare Access. `setup-vultr.sh` does the server side. The steps around it are below.
+
+**Not yet run on the real server.** The script passes `shellcheck`, and the Caddy block and the service unit it writes were checked on the server with `caddy validate` and `systemd-analyze verify`. The first full run is still to come, so read what it prints.
+
+## What you end up with
+
+```
+https://<name>  ->  Cloudflare (Access sign-in)  ->  Caddy on the server
+                                                     /api/*  ->  finance service, 127.0.0.1:4010
+                                                     the rest ->  the UI's files, /srv/finance-ui
+```
+
+| What | Where |
+| --- | --- |
+| Code | `/srv/finance` |
+| Ledger | `/var/lib/finance/ledger.db` (only the `finance` user can open the folder) |
+| Settings and secrets | `/etc/finance.env` (only root can read it) |
+| UI files | `/srv/finance-ui` |
+| Nightly copies | `/var/backups/finance`, two weeks kept |
+
+The service runs as its own user, so a break-in through another app on the server does not reach the ledger. It listens on `127.0.0.1` only.
+
+## 1. Point the name at the server
+
+At Cloudflare, add an `A` record for the name to the server's address, **DNS only** (grey cloud) for now. Caddy needs to be reached directly once to get its certificate.
+
+## 2. Run the setup
+
+```bash
+scp deploy/setup-vultr.sh root@SERVER_IP:/root/
+```
+
+```bash
+ssh root@SERVER_IP bash /root/setup-vultr.sh NAME
+```
+
+To try it from a branch before the branch is merged, put `FINANCE_BRANCH=the-branch` in front of `bash`.
+
+When it finishes, the API is running and answers `401` to everything, because Access is not filled in yet. That is on purpose: a missing setting locks the API.
+
+## 3. Turn the Cloudflare proxy on
+
+Once `https://NAME` shows the placeholder page with a valid certificate, switch the record to **Proxied** (orange cloud), and set the zone's SSL mode to **Full (strict)**.
+
+Renewing the certificate through the proxy is the one thing here that has not been seen working. Caddy renews about a month before expiry, so a failure shows in `journalctl -u caddy` long before anything breaks. If it does fail, the fix is a Cloudflare origin certificate in the Caddy block, which never needs renewing.
+
+## 4. Access
+
+In Cloudflare Zero Trust, either add the name to the Access application the app already uses, or make a new self-hosted application for it with a policy that allows only your own email. Copy the application's **AUD tag**.
+
+On the server, fill in the first two lines of `/etc/finance.env`:
+
+```
+ACCESS_TEAM_DOMAIN=your-team
+ACCESS_AUD=the-aud-tag
+```
+
+```bash
+systemctl restart finance
+```
+
+The server checks the Access token on every `/api` request itself, so a request that reaches the server without going through Cloudflare is refused.
+
+## 5. The model token
+
+The server is too small to run a model, so it calls Workers AI over the web, with the same model as before. Make a Cloudflare API token from the **Workers AI** template, then fill in the other two lines of `/etc/finance.env` and restart:
+
+```
+CLOUDFLARE_ACCOUNT_ID=...
+WORKERS_AI_API_TOKEN=...
+```
+
+As before, the model is sent merchant names and the question only, never ledger rows. Without the token, uploads and reports still work; merchants the built-in rules cannot read stay uncategorized.
+
+## 6. The UI
+
+Build it on your own computer, not on the server, and copy the files up. In the `financial-agent-ui` folder:
+
+```bash
+npm run export:web
+```
+
+```bash
+rsync -a --delete dist/ root@SERVER_IP:/srv/finance-ui/
+```
+
+Leave `EXPO_PUBLIC_API_URL` unset, so the UI calls `/api` on its own name.
+
+## 7. Your data
+
+The ledger starts empty. Upload your statements again through the UI. Uploading a file twice adds nothing, so there is no harm in overlapping exports.
+
+## Day to day
+
+| Command | What it does |
+| --- | --- |
+| `ssh root@SERVER_IP finance-deploy` | Updates the server from GitHub and restarts it (takes a copy of the ledger first) |
+| `ssh root@SERVER_IP finance-backup` | Copies the ledger now |
+| `ssh root@SERVER_IP 'journalctl -u finance -n 50 --no-pager'` | The latest log lines |
+| `ssh root@SERVER_IP 'systemctl status finance --no-pager'` | Whether it is running, and its memory |
+
+To restore a copy: stop the service, unzip the copy over `/var/lib/finance/ledger.db` as the `finance` user, remove `ledger.db-wal` and `ledger.db-shm` if they are there, and start the service.
+
+## Running the same thing on your own computer
+
+```bash
+LEDGER_DB=./ledger.db npm start
+```
+
+Without `LEDGER_DB` the ledger is kept in memory and is gone when the server stops, as before. Without the Access settings there is no sign-in check, as before.

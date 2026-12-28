@@ -54,6 +54,7 @@ This is the API for a personal finance agent. There is a Node/Express listener a
 - **Runtimes:** Node (Express in `server.ts`, default port 4000) and Cloudflare Workers (`worker.ts`). CI uses Node 22. The Worker is a paid-plan Durable Object app (`Ledger`, SQLite storage) with a Workers AI binding. `wrangler.jsonc` sets `workers_dev` and `preview_urls` to false; the UI calls this Worker through a same-origin service binding.
 - **Language:** TypeScript ESM (`"type": "module"` in `package.json`, `module`/`moduleResolution` `nodenext` in `tsconfig.json`). Import local files with a `.js` specifier in production modules (for example `import { onWorkers } from "./access.js"`). Tests often import `.ts` sources directly.
 - **App code:** CSV upload and statement parsing, a ledger, category rules (`CATEGORY_RULES_VERSION` in `categories.ts`), spend/income totals, and a question-answering path that calls an LLM. The model provider is Workers AI on Workers and Ollama on Node, unless `LLM_PROVIDER` overrides it.
+- **Hosted Node server:** the Node listener can also run as the real server (see `deploy/README.md`): `LEDGER_DB` keeps the ledger in a SQLite file, `LLM_PROVIDER=workers-ai` calls Workers AI over its web API, and Access is checked when it is configured or `ACCESS_REQUIRED=1`. The ledger rules for both runtimes are in `ledger-store.ts`.
 - **Auth:** Cloudflare Access JWT checks in `access.ts`. Local Worker secrets are named in `.dev.vars.example`; do not commit `.dev.vars` or real secret values.
 - **Tooling:** `tsx`, `typescript`, `vitest` with `@cloudflare/vitest-plugin`, and `wrangler`. There is no ESLint or Prettier config in this repo.
 
@@ -74,7 +75,7 @@ npm run check:worker
 ```
 
 - `npm test` runs the Node tests first, then the Workers tests:
-  - Node: `tsx --test` on `workers-ai-text.test.ts`, `parse-csv.test.ts`, `llm.test.ts`, `indexes.test.ts`, `monthly-spend.test.ts`, `spend-cents.test.ts`, and `node-spend.test.ts`.
+  - Node: `tsx --test` on `workers-ai-text.test.ts`, `parse-csv.test.ts`, `llm.test.ts`, `indexes.test.ts`, `monthly-spend.test.ts`, `spend-cents.test.ts`, `node-spend.test.ts`, `node-ledger.test.ts`, and `access.test.ts`.
   - Workers: `vitest run`, which loads `vitest.config.ts` and the specs in `test/` (`test/api.spec.ts`, `test/spend.spec.ts`).
 - `npx tsc --noEmit` is the typecheck. There is no `typecheck` npm script; this is the command CI uses. `tsconfig.json` is `strict` (plus `exactOptionalPropertyTypes` and `noUncheckedIndexedAccess`) and excludes `node_modules`, `dist`, `test`, and `**/*.test.ts`.
 - `npm run check:worker` is `wrangler deploy --dry-run --outdir dist`. It bundles the Worker and validates `wrangler.jsonc` without publishing and without Cloudflare credentials.
