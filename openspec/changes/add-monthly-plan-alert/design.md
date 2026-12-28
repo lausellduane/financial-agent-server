@@ -69,7 +69,8 @@ Each minute tick checks whether the configured local time (`08:00`, `America/New
 A notification's title and body both show on a lock screen, so hiding amounts means leaving them out of the notification entirely. The notification then carries a link to the app's page for today's figures, which sits behind Access.
 
 **10. Routes.**
-`GET /api/plan` (items with this month's status), `POST /api/plan`, `PUT /api/plan/:id`, `DELETE /api/plan/:id`, `GET /api/plan/suggestions`, `POST /api/plan/suggestions/:id` (confirm or dismiss), `PUT /api/plan/:id/status` (paid, skipped, clear), `GET /api/alert/preview`, `POST /api/alert/test`, `GET` and `PUT /api/alert/settings` (time, zone, private mode). All behind the Access check.
+`GET /api/plan` (items with this month's status, and the month's totals still due and paid), `POST /api/plan`, `PUT /api/plan/:id`, `DELETE /api/plan/:id`, `GET /api/plan/suggestions`, `POST /api/plan/suggestions/:id` (confirm or dismiss), `PUT /api/plan/:id/status` (paid, skipped, clear), `GET /api/alert/preview` (a leading warning is returned as its own field, apart from the body), `POST /api/alert/test`, `GET` and `PUT /api/alert/settings` (time, zone, private mode, plus two read-only facts: whether delivery is configured, and when the last daily alert was sent). All behind the Access check.
+The fields the app reads from each route are listed in `financial-agent-ui`'s change `add-accounts-plan-alert-screens`, design.md decision 10.
 
 ## Risks / Trade-offs
 

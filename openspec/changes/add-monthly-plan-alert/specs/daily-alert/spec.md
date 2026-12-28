@@ -111,6 +111,17 @@ The owner SHALL be able to see today's alert without sending it, with the figure
 - **WHEN** the owner sends a test
 - **THEN** a notification marked as a test arrives, and it does not count as today's alert
 
+### Requirement: The alert's state can be read
+The system SHALL report whether delivery is configured and when the most recent daily alert was sent. A test notification SHALL NOT change that time.
+
+#### Scenario: Delivery is not set up
+- **WHEN** the notification service's settings are missing
+- **THEN** the alert settings say delivery is not configured, and no daily alert is attempted
+
+#### Scenario: After this morning's alert
+- **WHEN** today's alert has been sent and a test is sent afterwards
+- **THEN** the last-sent time is this morning's
+
 ### Requirement: Amounts can be kept off the lock screen
 The owner SHALL be able to choose that the notification carries no dollar amounts. It then states only whether cash covers what is due, and opening it leads to the app, where the figures are shown after sign-in.
 

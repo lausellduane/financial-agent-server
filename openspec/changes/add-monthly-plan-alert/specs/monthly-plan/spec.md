@@ -89,6 +89,13 @@ For each month, a confirmed item SHALL be marked paid when a transaction arrives
 - **WHEN** two items could both match the same transaction
 - **THEN** it marks only one of them paid
 
+### Requirement: A month's totals
+The system SHALL report, for the current month, the total of confirmed outflow items still due and the total already paid.
+
+#### Scenario: Part of the month is paid
+- **WHEN** a $1,400 mortgage is paid, a $120 bill is due, and $100 of a $250 card payment has been made
+- **THEN** the total paid is $1,500 and the total still due is $270
+
 ### Requirement: The owner can correct the plan's status
 The owner SHALL be able to mark an item paid or skipped for a month by hand, and undo that.
 

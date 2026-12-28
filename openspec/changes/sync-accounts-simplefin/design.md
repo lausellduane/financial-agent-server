@@ -69,7 +69,7 @@ The fetch module builds the request from the URL's parts and never logs the URL.
 `errlist` entries are saved with the sync run. An account named by `act.failed` or `act.missingdata` is skipped and keeps what it had. `con.auth` skips that connection's accounts. A 402 or 403 fails the run and changes nothing. Each account's rows and balance are written in one transaction.
 
 **12. Routes.**
-`GET /api/accounts` lists accounts with role, latest balance and earliest synced date. `PUT /api/accounts/:id` sets the role and the owed-sign flag. `GET /api/sync` gives the status. `POST /api/sync` runs one. All sit behind the same Access check as the rest of `/api`.
+`GET /api/accounts` lists accounts with role, latest balance, earliest synced date, and whether any transactions are stored for the account (the app warns before one with stored rows is set to `ignored`). `PUT /api/accounts/:id` sets the role and the owed-sign flag. `GET /api/sync` gives the status. `POST /api/sync` runs one. All sit behind the same Access check as the rest of `/api`.
 
 ## Risks / Trade-offs
 

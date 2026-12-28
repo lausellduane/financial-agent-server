@@ -35,8 +35,8 @@
 
 ## 7. API
 
-- [ ] 7.1 Add the `/api/plan` routes. Verify with route tests, including that each refuses a request with no sign-in
-- [ ] 7.2 Add `GET /api/alert/preview`, `POST /api/alert/test`, and `GET` and `PUT /api/alert/settings`. Verify with route tests that a preview sends nothing and a test does not count as the day's alert
+- [ ] 7.1 Add the `/api/plan` routes, with the month's totals still due and paid on `GET /api/plan`. Verify with route tests, including that the totals equal the sum of the items and that each route refuses a request with no sign-in
+- [ ] 7.2 Add `GET /api/alert/preview` (with any leading warning as its own field), `POST /api/alert/test`, and `GET` and `PUT /api/alert/settings` (reporting whether delivery is configured and when the last daily alert was sent). Verify with route tests that a preview sends nothing, a test does not count as the day's alert, and the last-sent time changes only after a daily send
 - [ ] 7.3 Document the plan, the alert's arithmetic and the routes in `docs/monthly-plan-alert.md`, with one worked example. Verify the example's numbers by running `buildAlert` on them
 
 ## 8. ntfy on the server
