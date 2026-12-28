@@ -993,6 +993,54 @@ test("GET /api/report includes monthly spend-by-category without calling the mod
   assert.ok(november.categories.some((row) => row.name === "Groceries" && row.cents === 4000));
 });
 
+test("brokerage buys, sells and reinvestments are neither spending nor income", async () => {
+  const sentToModel: string[] = [];
+  setCompleteChatForTests(async (messages: ChatTurn[]) => {
+    if (!messages[0]?.content.startsWith("You assign exactly one category")) {
+      throw new Error("no live model in tests");
+    }
+    sentToModel.push(messages.map((message) => message.content).join("\n"));
+    return "{}";
+  });
+  const uploaded = await upload(
+    csv([
+      "2026-11-03,FOOD LION RALEIGH,-40.00",
+      "2026-11-05,YOU BOUGHT NVIDIA CORPORATION COM (NVDA) (CASH),-810.25",
+      "2026-11-12,YOU SOLD NVIDIA CORPORATION COM (NVDA) (CASH),900.00",
+      "2026-11-28,DIVIDEND RECEIVED FIDELITY GOVERNMENT MONEY MARKET (SPAXX) (CASH),2.00",
+      "2026-11-28,REINVESTMENT FIDELITY GOVERNMENT MONEY MARKET (SPAXX) (CASH),-2.00",
+      "2026-11-17,DIRECT DEBIT SETOYOTA FIN/EAUTO FINAN (Cash),-451.91",
+    ]),
+  );
+  assert.equal(uploaded.status, 200);
+  // The trades are settled by a rule, so they never reach the model.
+  assert.ok(sentToModel.every((prompt) => !/NVIDIA|REINVESTMENT/.test(prompt)));
+
+  const response = await fetch(`${base}/api/report`);
+  const body = (await response.json()) as {
+    months: {
+      month: string;
+      totalCents: number;
+      topMerchants: { name: string; cents: number }[];
+    }[];
+  };
+  const november = body.months.find((month) => month.month === "2026-11");
+  assert.ok(november);
+  // Groceries and the car payment only: $40.00 + $451.91.
+  assert.equal(november.totalCents, 49191);
+  assert.ok(november.topMerchants.every((row) => !/NVIDIA|REINVESTMENT|YOU (BOUGHT|SOLD)/.test(row.name)));
+  assert.deepEqual(
+    november.topMerchants.find((row) => /Toyota/.test(row.name)),
+    { name: "Southeast Toyota Finance", cents: 45191 },
+  );
+
+  // The dividend is income. The sale's proceeds are not.
+  const income = await ask("How much was income?");
+  assert.match(income, /Total: \$2\.00/);
+  assert.doesNotMatch(income, /900\.00/);
+  setCompleteChatForTests(null);
+});
+
 test("GET /api/report nets an unsigned Chipotle debit-card return in dining", async () => {
   setCompleteChatForTests(async () => {
     throw new Error("rules cover these merchants");
