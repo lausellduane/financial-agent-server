@@ -44,6 +44,14 @@ When it finishes, the API is running and answers `401` to everything, because Ac
 
 Once `https://NAME` shows the placeholder page with a valid certificate, switch the record to **Proxied** (orange cloud), and set the zone's SSL mode to **Full (strict)**.
 
+Then close the way around the sign-in. Until now anyone who reaches the server directly gets the app's page (never its data). Run the setup again with one setting, and Caddy answers this name only for requests coming from Cloudflare:
+
+```bash
+ssh root@SERVER_IP 'FINANCE_CLOUDFLARE_ONLY=1 bash /root/setup-vultr.sh NAME'
+```
+
+Later runs keep that on and refresh Cloudflare's list of addresses. If the site ever answers 403 to everyone, that list has changed: run the setup again.
+
 Renewing the certificate through the proxy is the one thing here that has not been seen working. Caddy renews about a month before expiry, so a failure shows in `journalctl -u caddy` long before anything breaks. If it does fail, the fix is a Cloudflare origin certificate in the Caddy block, which never needs renewing.
 
 ## 4. Access

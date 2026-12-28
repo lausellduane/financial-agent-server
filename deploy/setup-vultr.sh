@@ -26,6 +26,12 @@
 # again: that rewrites Caddy's file, and this puts the finance part back.
 #
 # To try a branch before it is merged: FINANCE_BRANCH=feat/x bash setup-vultr.sh NAME
+#
+# Once the name is proxied through Cloudflare, run it again with
+# FINANCE_CLOUDFLARE_ONLY=1. Caddy then answers this name only for requests that
+# come from Cloudflare's own addresses, so nobody can reach the server around the
+# Access sign-in. Later runs keep that on (FINANCE_CLOUDFLARE_ONLY=0 turns it
+# off) and fetch Cloudflare's current list of addresses each time.
 
 set -euo pipefail
 
@@ -177,6 +183,24 @@ else
 fi
 
 say "HTTPS for $DOMAIN"
+# Keep the Cloudflare-only rule if an earlier run put it there.
+cloudflare_only="${FINANCE_CLOUDFLARE_ONLY:-}"
+if [[ -z "$cloudflare_only" ]] && grep -q "^# $NAME-setup: cloudflare only" "$caddyfile"; then
+  cloudflare_only=1
+fi
+outside_rule=""
+outside_mark=""
+if [[ "$cloudflare_only" == "1" ]]; then
+  outside_mark="# $NAME-setup: cloudflare only"
+  ranges="$(curl -fsS -m 20 https://www.cloudflare.com/ips-v4; echo; curl -fsS -m 20 https://www.cloudflare.com/ips-v6)" \
+    || fail "could not fetch Cloudflare's list of addresses, so Caddy's file was left as it was."
+  ranges="$(printf '%s\n' "$ranges" | grep -E '^[0-9a-fA-F:.]+/[0-9]{1,3}$' | tr '\n' ' ')"
+  [[ "$(wc -w <<<"$ranges")" -ge 10 ]] || fail "Cloudflare's list of addresses came back too short to trust, so Caddy's file was left as it was."
+  outside_rule="	@outside not remote_ip ${ranges% }
+	handle @outside {
+		respond \"Forbidden\" 403
+	}"
+fi
 cp -p "$caddyfile" "$caddyfile.before-$NAME"
 if grep -q "^# $NAME-setup: begin" "$caddyfile"; then
   sed -i "/^# $NAME-setup: begin/,/^# $NAME-setup: end/d" "$caddyfile"
@@ -186,15 +210,19 @@ sed -i -e :a -e '/^\n*$/{$d;N;ba' -e '}' "$caddyfile"
 cat >> "$caddyfile" <<CADDY
 
 # $NAME-setup: begin (written by financial-agent-server's deploy/setup-vultr.sh)
+$outside_mark
 $DOMAIN {
 	encode gzip
-	handle /api/* {
-		reverse_proxy 127.0.0.1:$PORT
-	}
+$outside_rule
 	handle {
-		root * $ui
-		try_files {path} /index.html
-		file_server
+		handle /api/* {
+			reverse_proxy 127.0.0.1:$PORT
+		}
+		handle {
+			root * $ui
+			try_files {path} /index.html
+			file_server
+		}
 	}
 }
 # $NAME-setup: end
@@ -203,6 +231,9 @@ if caddy validate --config "$caddyfile" >/dev/null 2>&1; then
   systemctl reload caddy
   rm -f "$caddyfile.before-$NAME"
   note "Caddy will get the certificate itself, once the name points here."
+  if [[ "$cloudflare_only" == "1" ]]; then
+    note "This name answers only requests that come through Cloudflare."
+  fi
 else
   mv "$caddyfile.before-$NAME" "$caddyfile"
   fail "Caddy would not take the new part, so its file was put back as it was."
