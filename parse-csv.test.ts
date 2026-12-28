@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { categorizeNarrative, isSecurityTrade } from "./categories.ts";
 import { MAX_LEDGER_ROWS } from "./constants.ts";
 import { parseCsv } from "./server.ts";
 import {
@@ -117,4 +118,29 @@ test("purchase matching uses cleaned merchants and skips returns and deposits", 
   // Signed files never use purchase matching.
   assert.equal(bareReturnMatchesPurchase("RETURN CHIPOTLE", true, purchases), false);
   assert.equal(bareReturnMatchesPurchase("RETURNS INC STORE", false, purchases), false);
+});
+
+test("cleanMerchantName names the Toyota lenders", () => {
+  assert.equal(
+    cleanMerchantName("DIRECT DEBIT SETOYOTA FIN/EAUTO FINAN (Cash)", -45191, true),
+    "Southeast Toyota Finance",
+  );
+  assert.equal(cleanMerchantName("SE TOYOTA FIN AUTO PAY", -45191, true), "Southeast Toyota Finance");
+  assert.equal(cleanMerchantName("TOYOTA FINANCIAL RETAIL PYMT", -30000, true), "Toyota Financial");
+  // A dealer or a parts counter is not the lender.
+  assert.notEqual(cleanMerchantName("FRED ANDERSON TOYOTA SERVICE", -8900, true), "Toyota Financial");
+});
+
+test("isSecurityTrade reads Fidelity's buy, sell and reinvestment rows only", () => {
+  assert.equal(isSecurityTrade("YOU BOUGHT NVIDIA CORPORATION COM (NVDA) (CASH)"), true);
+  assert.equal(isSecurityTrade("You Sold APPLE INC (AAPL) (Cash)"), true);
+  assert.equal(isSecurityTrade("REINVESTMENT FIDELITY GOVERNMENT MONEY MARKET (SPAXX) (CASH)"), true);
+  assert.equal(isSecurityTrade("DIVIDEND RECEIVED FIDELITY GOVERNMENT MONEY MARKET (SPAXX) (CASH)"), false);
+  // The words must open the line: a merchant that merely contains them is a purchase.
+  assert.equal(isSecurityTrade("DEBIT CARD PURCHASE THANK YOU BOUGHT IT LLC"), false);
+  assert.equal(isSecurityTrade("YOU BOUGHT"), false);
+  assert.equal(categorizeNarrative("YOU BOUGHT NVIDIA CORPORATION COM (NVDA) (CASH)", -81025, true), "transfers");
+  assert.equal(categorizeNarrative("YOU SOLD NVIDIA CORPORATION COM (NVDA) (CASH)", 90000, true), "transfers");
+  // Unsigned files too, where the amount carries no direction.
+  assert.equal(categorizeNarrative("YOU BOUGHT NVIDIA CORPORATION COM (NVDA) (CASH)", 81025, false), "transfers");
 });

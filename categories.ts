@@ -25,7 +25,7 @@ export const CATEGORIES = [
 export type Category = (typeof CATEGORIES)[number];
 
 // Bump this when merchant rules change so a stored ledger is rechecked once.
-export const CATEGORY_RULES_VERSION = "15";
+export const CATEGORY_RULES_VERSION = "16";
 
 // "money-in" holds deposits that are neither income nor a refund: a generic
 // direct deposit, an ACH credit, a tax refund, Social Security, a check
@@ -607,6 +607,15 @@ export function isDebitCardReturn(text: string): boolean {
   return /\bDEBIT\s+CARD\s+RETURN\b/.test(text.toUpperCase());
 }
 
+// A brokerage trade as Fidelity words it: "YOU BOUGHT <security>", "YOU SOLD
+// <security>", and "REINVESTMENT <fund>" (a dividend used to buy more of the
+// fund). Cash becomes a holding or comes back from one, so a buy is not
+// spending and a sale is not income. The dividend itself ("DIVIDEND
+// RECEIVED") is still income.
+export function isSecurityTrade(text: string): boolean {
+  return /^\s*(YOU\s+(BOUGHT|SOLD)|REINVESTMENT)\s+\S/.test(text.toUpperCase());
+}
+
 function isFeeRebate(text: string): boolean {
   return /\bFEE\s+REBATE\b/.test(text);
 }
@@ -650,6 +659,7 @@ function isNonIncomeMovement(text: string): boolean {
   if (isStudentLoan(text) || isCollegeSavings(text) || isFeeRebate(text)) {
     return true;
   }
+  if (isSecurityTrade(text)) return true;
   return matchesRule(merchantText(text), TRANSFER_RULE);
 }
 
@@ -777,8 +787,8 @@ export function isReturnNarrative(
 // Deterministic category, or "unknown" when only the model should decide.
 // A refund keeps the merchant's spending category so it can reduce that
 // total, including a "DEBIT CARD RETURN" that names a known merchant.
-// Transfers, 529 contributions, student-loan payments, and fee rebates stay
-// transfers on either sign and are never income. A debit-card return with no
+// Transfers, 529 contributions, student-loan payments, fee rebates, and
+// brokerage buys and sells stay transfers on either sign and are never income. A debit-card return with no
 // merchant rule is left to the model (Other) so it still nets against spend.
 // Deposits are never spending and never go to the model: deposit wording, or
 // any other credit on a signed file that is not a refund and matches no

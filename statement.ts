@@ -378,6 +378,10 @@ function brandAlias(text: string): string | null {
     return "Amazon Web Services";
   }
   if (upper.includes("PLANET HOME")) return "Planet Home";
+  // "SETOYOTA FIN/EAUTO FINAN" is Southeast Toyota Finance, the lender for
+  // Toyota dealers in the Southeast. Other regions use Toyota Financial.
+  if (/(^|[^A-Z0-9])SE\s*TOYOTA\s+FIN/.test(upper)) return "Southeast Toyota Finance";
+  if (/\bTOYOTA\s+FIN/.test(upper)) return "Toyota Financial";
   if (upper.includes("DUKE") && upper.includes("ENERGY")) return "Duke Energy";
   if (upper.includes("TOWN OF GARNER")) return "Town of Garner";
   if (
