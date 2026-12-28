@@ -2943,7 +2943,7 @@ describe("RETURN netting", () => {
       "credit-cards",
     );
     expect(categorizeNarrative("RETURN CHIPOTLE", 1000, false)).toBe("dining");
-    expect(CATEGORY_RULES_VERSION).toBe("16");
+    expect(CATEGORY_RULES_VERSION).toBe("17");
   });
 
   it("keeps sign-aware RETURN handling ahead of brand aliases", () => {

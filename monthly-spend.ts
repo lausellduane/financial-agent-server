@@ -28,6 +28,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   healthcare: "Healthcare",
   "insurance/health": "Health insurance",
   "insurance/auto": "Car insurance",
+  "car-payment": "Car payment",
   "cloud/software": "Cloud/software",
   home: "Home",
   "housing/mortgage": "Housing",

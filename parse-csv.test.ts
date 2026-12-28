@@ -144,3 +144,29 @@ test("isSecurityTrade reads Fidelity's buy, sell and reinvestment rows only", ()
   // Unsigned files too, where the amount carries no direction.
   assert.equal(categorizeNarrative("YOU BOUGHT NVIDIA CORPORATION COM (NVDA) (CASH)", 81025, false), "transfers");
 });
+
+test("car loan and lease payments are car-payment, and look-alikes are not", () => {
+  const paid = (text: string) => categorizeNarrative(text, -10000, true);
+  for (const text of [
+    "DIRECT DEBIT SETOYOTA FIN/EAUTO FINAN (Cash)",
+    "TOYOTA FINANCIAL RETAIL PYMT",
+    "AMERICAN HONDA FINANCE PMT",
+    "FORD MOTOR CR FORDCREDIT",
+    "GM FINANCIAL PAYMENT",
+    "CHASE AUTO FINANCE",
+    "CAPITAL ONE AUTO FINANCE",
+    "ALLY AUTO PYMT",
+    "AUTO LOAN PAYMENT CREDIT UNION",
+  ]) {
+    assert.equal(paid(text), "car-payment", text);
+  }
+  // A dealer, a parts counter, insurance, fuel, a card autopay and a bank transfer.
+  assert.notEqual(paid("FRED ANDERSON TOYOTA SERVICE"), "car-payment");
+  assert.notEqual(paid("HONDA OF RALEIGH PARTS"), "car-payment");
+  assert.equal(paid("GEICO AUTO INS"), "insurance/auto");
+  assert.equal(paid("SHELL OIL"), "gas/auto");
+  assert.equal(paid("AUTOZONE 1234"), "gas/auto");
+  assert.equal(paid("CAPITAL ONE AUTOPAY"), "credit-cards");
+  assert.equal(paid("ALLY BANK TRANSFER"), "transfers");
+  assert.equal(paid("DIRECT DEBIT PLANET HOME LENDING MTG PMT"), "housing/mortgage");
+});
