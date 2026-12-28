@@ -102,10 +102,20 @@ function configuredAccess(): { team: string; aud: string } | undefined {
 }
 
 // Cloudflare sets navigator.userAgent to "Cloudflare-Workers" in production
-// and in wrangler/vitest. Node does not. Auth is skipped only in that Node case.
+// and in wrangler/vitest. Node does not.
 export function onWorkers(): boolean {
   const nav = (globalThis as { navigator?: { userAgent?: string } }).navigator;
   return nav?.userAgent === "Cloudflare-Workers";
+}
+
+// Whether /api needs a valid Access token. Always on Workers. On Node it is
+// needed when Access is configured, or when ACCESS_REQUIRED=1 says this is a
+// hosted server: then a missing setting rejects every request instead of
+// leaving the API open. Plain local development (neither set) has no check.
+export function accessRequired(): boolean {
+  if (onWorkers()) return true;
+  if (process.env.ACCESS_REQUIRED?.trim() === "1") return true;
+  return configuredAccess() !== undefined;
 }
 
 export async function accessMiddleware(
@@ -113,7 +123,7 @@ export async function accessMiddleware(
   res: Response,
   next: NextFunction,
 ): Promise<void> {
-  if (!onWorkers()) {
+  if (!accessRequired()) {
     next();
     return;
   }

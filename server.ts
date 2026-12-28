@@ -22,6 +22,8 @@ import {
   parseCategoryAssignments,
   type Category,
 } from "./categories.js";
+import type { LedgerStore } from "./ledger-store.js";
+import { openNodeLedger, type NodeLedger } from "./node-ledger.js";
 import { MAX_LEDGER_ROWS, MAX_UPLOAD_BYTES, PORT } from "./constants.js";
 import { completeChat, llmProvider, ollamaModel, workersAiModel } from "./llm.js";
 import {
@@ -45,8 +47,6 @@ import {
   dedupeKeys,
   formatSignedCents,
   copyNumbers,
-  freshByCopy,
-  freshByOccurrence,
   normalizeDate,
   parseAmountCents,
   parseCsv,
@@ -81,40 +81,27 @@ type LedgerRecord = {
   layout: UploadLayout | null;
 };
 
-type MemoryRecord = LedgerRecord & { key: string };
+// Node keeps one ledger for the whole server. It is not split by identity:
+// this server has one owner. LEDGER_DB names the SQLite file that holds it.
+// With LEDGER_DB unset the ledger lives in memory and is gone on restart,
+// which is what local development and the Node tests use. Workers keep one
+// Durable Object per Access identity. Both run the same LedgerStore rules.
+let nodeLedger: Promise<NodeLedger> | null = null;
 
-type MemoryLedger = {
-  rows: MemoryRecord[];
-  intent: string | null;
-  version: number;
-  uploadedAt: string | null;
-  startDate: string | null;
-  endDate: string | null;
-  nextId: number;
-  rulesVersion: string | null;
-};
-
-// Node dev keeps one ledger for the whole process. It is not split by
-// identity. Workers keep one Durable Object per Access identity. Both append
-// uploads and skip rows the ledger already holds (see freshByOccurrence).
-function emptyMemory(): MemoryLedger {
-  return {
-    rows: [],
-    intent: null,
-    version: 0,
-    uploadedAt: null,
-    startDate: null,
-    endDate: null,
-    nextId: 1,
-    rulesVersion: null,
-  };
+function ledgerLocation(): string {
+  return process.env.LEDGER_DB?.trim() || ":memory:";
 }
 
-let memory: MemoryLedger = emptyMemory();
+async function nodeStore(): Promise<LedgerStore> {
+  nodeLedger ??= openNodeLedger(ledgerLocation());
+  return (await nodeLedger).store;
+}
 
 // Node tests share one process. Each test starts from an empty ledger.
 export function resetMemoryLedgerForTests(): void {
-  memory = emptyMemory();
+  const open = nodeLedger;
+  nodeLedger = null;
+  void open?.then((ledger) => ledger.close()).catch(() => {});
 }
 
 const moduleUrl = import.meta.url;
@@ -122,7 +109,6 @@ const __filename =
   typeof moduleUrl === "string" && moduleUrl.length > 0
     ? fileURLToPath(moduleUrl)
     : "";
-const __dirname = __filename ? path.dirname(__filename) : "/tmp";
 
 const app: Express = express();
 
@@ -154,10 +140,10 @@ app.use((req, res, next) => {
 app.use(express.json());
 app.use("/api", accessMiddleware);
 
+// The CSV is held in memory on both runtimes (5 MB at most), so the server
+// needs no writable folder beside its code.
 const upload = multer({
-  ...(onWorkers()
-    ? { storage: multer.memoryStorage() }
-    : { dest: path.join(__dirname, "uploads") }),
+  storage: multer.memoryStorage(),
   limits: { fileSize: MAX_UPLOAD_BYTES },
 });
 
@@ -305,13 +291,7 @@ async function resolveCategories(
 async function readLedger(
   identity: AccessIdentity | undefined,
 ): Promise<{ records: LedgerRecord[]; version: number; rulesVersion: string | null }> {
-  if (!onWorkers()) {
-    return {
-      records: memory.rows,
-      version: memory.version,
-      rulesVersion: memory.rulesVersion,
-    };
-  }
+  if (!onWorkers()) return (await nodeStore()).load();
   if (!identity) throw new Error("Missing Access identity");
   return (await ledgerStub(identity)).load();
 }
@@ -320,18 +300,6 @@ type AppendOutcome =
   | { ok: true; added: number; duplicates: number; total: number; version: number }
   | { ok: false; total: number };
 
-function mergeEarlier(a: string | null, b: string | null): string | null {
-  if (!a) return b;
-  if (!b) return a;
-  return a < b ? a : b;
-}
-
-function mergeLater(a: string | null, b: string | null): string | null {
-  if (!a) return b;
-  if (!b) return a;
-  return a > b ? a : b;
-}
-
 // File rows (by index) the ledger does not hold yet, and the stored count, so
 // the upload only categorizes rows it will keep and checks the row limit
 // before any model call.
@@ -339,26 +307,14 @@ async function planUpload(
   keys: string[],
   identity: AccessIdentity | undefined,
 ): Promise<{ fresh: number[]; stored: number }> {
-  if (!onWorkers()) {
-    const counts = memoryKeyCounts();
-    return {
-      fresh: freshByOccurrence(keys, (key) => counts.get(key) ?? 0),
-      stored: memory.rows.length,
-    };
-  }
+  if (!onWorkers()) return (await nodeStore()).plan(keys);
   if (!identity) throw new Error("Missing Access identity");
   return (await ledgerStub(identity)).plan(keys);
 }
 
-function memoryKeyCounts(): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const row of memory.rows) counts.set(row.key, (counts.get(row.key) ?? 0) + 1);
-  return counts;
-}
-
-// Adds the file's new rows to the ledger. The Durable Object repeats the
-// duplicate and row-limit checks in its own transaction, so two uploads
-// racing cannot store a row twice or pass the limit. An upload that adds no
+// Adds the file's new rows to the ledger. The ledger repeats the duplicate
+// and row-limit checks in its own transaction, so two uploads racing cannot
+// store a row twice or pass the limit. An upload that adds no
 // rows leaves the version and the saved question alone.
 async function appendLedger(
   rows: { payload: Record<string, string>; category: string; key: string; copy: number }[],
@@ -367,41 +323,13 @@ async function appendLedger(
   layout: UploadLayout,
 ): Promise<AppendOutcome> {
   if (!onWorkers()) {
-    const counts = memoryKeyCounts();
-    const fresh = freshByCopy(
-      rows.map((row) => ({ key: row.key, copy: row.copy })),
-      (key) => counts.get(key) ?? 0,
-    ).map((index) => rows[index] as (typeof rows)[number]);
-    const before = memory.rows.length;
-    const total = before + fresh.length;
-    if (total > MAX_LEDGER_ROWS) return { ok: false, total };
-    if (!fresh.length) {
-      return { ok: true, added: 0, duplicates: rows.length, total, version: memory.version };
-    }
-    const hadRows = before > 0;
-    memory.version += 1;
-    memory.intent = null;
-    memory.uploadedAt = new Date().toISOString();
-    memory.startDate = hadRows ? mergeEarlier(memory.startDate, range.startDate) : range.startDate;
-    memory.endDate = hadRows ? mergeLater(memory.endDate, range.endDate) : range.endDate;
-    memory.rows = [
-      ...memory.rows,
-      ...fresh.map((row) => ({
-        id: memory.nextId++,
-        payload: row.payload,
-        category: row.category,
-        key: row.key,
-        layout,
-      })),
-    ];
-    if (!hadRows) memory.rulesVersion = CATEGORY_RULES_VERSION;
-    return {
-      ok: true,
-      added: fresh.length,
-      duplicates: rows.length - fresh.length,
-      total,
-      version: memory.version,
-    };
+    return (await nodeStore()).append(
+      rows,
+      range,
+      CATEGORY_RULES_VERSION,
+      MAX_LEDGER_ROWS,
+      layout,
+    );
   }
   if (!identity) throw new Error("Missing Access identity");
   const stub = await ledgerStub(identity);
@@ -413,11 +341,7 @@ async function appendLedger(
 async function clearLedger(
   identity: AccessIdentity | undefined,
 ): Promise<{ removed: number }> {
-  if (!onWorkers()) {
-    const removed = memory.rows.length;
-    memory = { ...emptyMemory(), version: memory.version + 1, nextId: memory.nextId };
-    return { removed };
-  }
+  if (!onWorkers()) return { removed: (await nodeStore()).clear().removed };
   if (!identity) throw new Error("Missing Access identity");
   const cleared = await (await ledgerStub(identity)).clear();
   return { removed: cleared.removed };
@@ -431,16 +355,7 @@ async function updateCategories(
 ): Promise<boolean> {
   if (!updates.length && !rulesVersion) return true;
   if (!onWorkers()) {
-    if (memory.version !== version) return false;
-    if (updates.length) {
-      const byId = new Map(updates.map((update) => [update.id, update.category]));
-      memory.rows = memory.rows.map((row) => {
-        const category = byId.get(row.id);
-        return category === undefined ? row : { ...row, category };
-      });
-    }
-    if (rulesVersion) memory.rulesVersion = rulesVersion;
-    return true;
+    return (await nodeStore()).updateCategories(updates, version, rulesVersion);
   }
   if (!identity) throw new Error("Missing Access identity");
   return (await ledgerStub(identity)).updateCategories(updates, version, rulesVersion);
@@ -450,14 +365,14 @@ async function readIntent(
   identity: AccessIdentity | undefined,
   version: number,
 ): Promise<QueryIntent | null> {
-  let raw: string | null;
+  let loaded: { intent: string | null; version: number };
   if (!onWorkers()) {
-    raw = memory.version === version ? memory.intent : null;
+    loaded = (await nodeStore()).loadIntent();
   } else {
     if (!identity) throw new Error("Missing Access identity");
-    const loaded = await (await ledgerStub(identity)).loadIntent();
-    raw = loaded.version === version ? loaded.intent : null;
+    loaded = await (await ledgerStub(identity)).loadIntent();
   }
+  const raw = loaded.version === version ? loaded.intent : null;
   if (!raw) return null;
   try {
     return validateIntent(JSON.parse(raw), "stored");
@@ -472,11 +387,7 @@ async function writeIntent(
   identity: AccessIdentity | undefined,
 ): Promise<boolean> {
   const raw = JSON.stringify(intent);
-  if (!onWorkers()) {
-    if (memory.version !== version) return false;
-    memory.intent = raw;
-    return true;
-  }
+  if (!onWorkers()) return (await nodeStore()).saveIntent(raw, version);
   if (!identity) throw new Error("Missing Access identity");
   return (await ledgerStub(identity)).saveIntent(raw, version);
 }
@@ -487,9 +398,7 @@ async function saveRulesVersion(
   identity: AccessIdentity | undefined,
 ): Promise<boolean> {
   if (!onWorkers()) {
-    if (memory.version !== statementVersion) return false;
-    memory.rulesVersion = version;
-    return true;
+    return (await nodeStore()).saveRulesVersion(version, statementVersion);
   }
   if (!identity) throw new Error("Missing Access identity");
   return (await ledgerStub(identity)).saveRulesVersion(version, statementVersion);
@@ -689,7 +598,7 @@ async function isCurrent(
   identity: AccessIdentity | undefined,
   version: number,
 ): Promise<boolean> {
-  if (!onWorkers()) return memory.version === version;
+  if (!onWorkers()) return (await nodeStore()).currentVersion() === version;
   if (!identity) throw new Error("Missing Access identity");
   return (await (await ledgerStub(identity)).currentVersion()) === version;
 }
@@ -794,17 +703,8 @@ async function reportFor(
   identity: AccessIdentity | undefined,
 ): Promise<ReportSummary> {
   if (!onWorkers()) {
-    const count = memory.rows.length;
-    return withMonths(
-      {
-        loaded: count > 0,
-        count,
-        startDate: count > 0 ? memory.startDate : null,
-        endDate: count > 0 ? memory.endDate : null,
-        uploadedAt: count > 0 ? memory.uploadedAt : null,
-      },
-      memory.rows,
-    );
+    const store = await nodeStore();
+    return withMonths(store.summary(), store.load().records);
   }
   if (!identity) throw new Error("Missing Access identity");
   const stub = await ledgerStub(identity);
@@ -1067,7 +967,11 @@ app.get("/api/health", (_req: Request, res: Response) => {
     runtime: onWorkers() ? "cloudflare-workers" : "node",
     llm: provider,
     model: provider === "workers-ai" ? workersAiModel() : ollamaModel(),
-    ledger: onWorkers() ? "durable-object" : "memory",
+    ledger: onWorkers()
+      ? "durable-object"
+      : ledgerLocation() === ":memory:"
+        ? "memory"
+        : "sqlite",
   });
 });
 
@@ -1102,7 +1006,30 @@ const isNodeEntry = !!entry && !!__filename && path.resolve(entry) === __filenam
 
 if (isNodeEntry) {
   const port = Number(process.env.PORT ?? PORT);
-  app.listen(port, () =>
-    console.log(`Backend active on http://localhost:${port}`),
-  );
+  // HOST=127.0.0.1 keeps a hosted server reachable only through its proxy.
+  const host = process.env.HOST?.trim();
+  const ready = () =>
+    console.log(`Backend active on http://${host || "localhost"}:${port}`);
+  // Open a ledger file before taking requests, so a bad path stops the
+  // service at start instead of failing the first upload.
+  if (ledgerLocation() !== ":memory:") {
+    nodeStore().catch((error: unknown) => {
+      console.error(
+        "Could not open the ledger:",
+        error instanceof Error ? error.message : "unknown error",
+      );
+      process.exit(1);
+    });
+  }
+  if (host) app.listen(port, host, ready);
+  else app.listen(port, ready);
+  // Close the ledger file cleanly when the service is stopped or restarted.
+  for (const signal of ["SIGTERM", "SIGINT"] as const) {
+    process.once(signal, () => {
+      const open = nodeLedger;
+      const done = () => process.exit(0);
+      if (!open) done();
+      else open.then((ledger) => ledger.close()).then(done, done);
+    });
+  }
 }

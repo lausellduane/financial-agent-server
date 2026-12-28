@@ -14,3 +14,11 @@
 #
 # OLLAMA_HOST=
 # OLLAMA_API_KEY=
+#
+# The Node server (npm start, and the hosted server in deploy/README.md) reads
+# these from its environment instead:
+#
+# LEDGER_DB=             a file path keeps the ledger across restarts
+# HOST=                  127.0.0.1 behind a proxy
+# ACCESS_REQUIRED=1      refuse every request while the two Access values are unset
+# LLM_PROVIDER=workers-ai with CLOUDFLARE_ACCOUNT_ID= and WORKERS_AI_API_TOKEN=
