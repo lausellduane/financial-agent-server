@@ -58,7 +58,7 @@ All amounts are integer cents, as elsewhere. Dates use the configured time zone.
 Each minute tick checks whether the configured local time (`08:00`, `America/New_York`, as the owner confirmed) has passed and today is not in `alerts_sent`. A start after the time and before 20:00 sends at once. A sync is requested first if the last success is over 6 hours old and the allowance permits, so the morning numbers are fresh.
 
 **8. ntfy on the same server, with its own name and login.**
-- ntfy runs as its own service on `127.0.0.1`, behind Caddy at its own hostname, which is DNS-only at Cloudflare and has no Access in front, since the phone app cannot use it.
+- ntfy runs as its own service on `127.0.0.1`, behind Caddy at `ntfy.capcourt.app` (the app itself is at `money.capcourt.app`; the owner chose both names on 2026-12-28). The ntfy name is DNS-only at Cloudflare and has no Access in front, since the phone app cannot use it.
 - `auth-default-access` is `deny-all`. One ntfy user for the phone can read the topic. One token for the finance server can only publish to it.
 - The finance server publishes over `127.0.0.1`, so an alert never leaves the machine to be sent.
 - The owner's phone is Android. For a server of your own, the Android app holds its own connection to it (ntfy calls this instant delivery), so `upstream-base-url` stays unset and nothing passes through ntfy.sh or Google. An iPhone would need that upstream; it is not set up here.
@@ -86,13 +86,10 @@ A notification's title and body both show on a lock screen, so hiding amounts me
 
 1. `sync-accounts-simplefin` is deployed, accounts have roles, and at least two full months of history are in the ledger.
 2. Deploy this change. Migration `005_plan_and_alerts` adds its tables and changes no existing row. No alert is sent until ntfy is configured.
-3. Run the ntfy step of the setup script with the chosen hostname, and add its DNS record.
+3. Add a DNS-only record for `ntfy.capcourt.app`, and run the ntfy step of the setup script with that name.
 4. Install the ntfy app, add the server and sign in, and send a test.
 5. Review the suggestions, confirm the plan, and set each card's payment.
 6. Check the preview against the bank's site, then leave the daily alert on.
 
 Rollback: clear the ntfy settings in `/etc/finance.env` and restart; no alert is sent and the plan stays. `systemctl disable --now ntfy` removes the service.
 
-## Open Questions
-
-- The hostname for ntfy. It is a parameter of the setup step. The owner is choosing between a name under `capcourt.app` and a new domain.

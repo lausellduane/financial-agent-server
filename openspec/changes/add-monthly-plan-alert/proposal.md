@@ -35,7 +35,7 @@ None. `account-sync` is used as proposed in `sync-accounts-simplefin`, with no c
 - **Depends on** `sync-accounts-simplefin`: account roles, balances, synced transactions and the sync status. Nothing here works from CSV uploads alone, because uploads carry no balance.
 - **Ledger:** a new migration adds plan items, their monthly status, and a record of alerts sent.
 - **API:** new routes under `/api/plan` and `/api/alert`.
-- **New service on the server:** ntfy, with its own name, its own login and a Caddy entry. About 20 MB of memory.
+- **New service on the server:** ntfy at `ntfy.capcourt.app`, with its own login and a Caddy entry. About 20 MB of memory.
 - **Server setup:** `deploy/setup-vultr.sh` gains an ntfy step, and `/etc/finance.env` gains the ntfy address, topic and token.
 - **Phone:** the owner's Android phone, with the ntfy app signed in to the owner's server. The app keeps its own connection to that server, so no other service takes part in delivery.
 - **UI:** `financial-agent-ui` needs a plan screen. That is separate work in that repository.
