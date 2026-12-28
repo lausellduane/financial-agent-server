@@ -16,7 +16,7 @@ Knowing what was spent last month does not stop Duane from running short this mo
 - Delivery is by **ntfy running on the same Vultr server**, so the amounts are not held by a notification company.
 - The owner can preview today's alert and send a test.
 
-Proposed defaults the owner has not yet confirmed: the alert goes out at 8:00 a.m. Eastern, and the second line (charged against paid) is included.
+The alert goes out at 8:00 a.m. Eastern, which the owner confirmed on 2026-12-28. One proposed default is not yet confirmed: that the second line (charged against paid) is included.
 
 Not in this change: per-category budgets, any advice about what to pay, changing a payment at a bank, and the screens in `financial-agent-ui`.
 
@@ -37,5 +37,5 @@ None. `account-sync` is used as proposed in `sync-accounts-simplefin`, with no c
 - **API:** new routes under `/api/plan` and `/api/alert`.
 - **New service on the server:** ntfy, with its own name, its own login and a Caddy entry. About 20 MB of memory.
 - **Server setup:** `deploy/setup-vultr.sh` gains an ntfy step, and `/etc/finance.env` gains the ntfy address, topic and token.
-- **Phone:** the ntfy app, signed in to the owner's server. On an iPhone, instant delivery relies on ntfy.sh passing a message id (no content) to Apple.
+- **Phone:** the owner's Android phone, with the ntfy app signed in to the owner's server. The app keeps its own connection to that server, so no other service takes part in delivery.
 - **UI:** `financial-agent-ui` needs a plan screen. That is separate work in that repository.

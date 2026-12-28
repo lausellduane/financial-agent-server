@@ -41,10 +41,10 @@
 
 ## 8. ntfy on the server
 
-- [ ] 8.1 Check ntfy's current documentation for installing on Ubuntu, `auth-default-access`, users and tokens, `behind-proxy`, and `upstream-base-url` for iPhones, and note any difference from design.md decision 8 in the PR. Verify by links to the pages read
+- [ ] 8.1 Check ntfy's current documentation for installing on Ubuntu, `auth-default-access`, users and tokens, `behind-proxy`, and instant delivery to the Android app from a server of your own, and note any difference from design.md decision 8 in the PR. Verify by links to the pages read
 - [ ] 8.2 Add an ntfy step to `deploy/setup-vultr.sh`: install from ntfy's own package source, bind to `127.0.0.1`, deny-all, a read user for the phone, a publish-only token for the finance service written to `/etc/finance.env`, a memory cap, and a Caddy block for the hostname. Verify with `shellcheck`, `caddy validate` and `systemd-analyze verify` on the generated files
 - [ ] 8.3 Have the step refuse to finish if an unauthenticated request can read the topic. Verify by the step's own check when run on the server
-- [ ] 8.4 Add the ntfy and phone steps to `deploy/README.md`. Verify by following them with the owner
+- [ ] 8.4 Add the ntfy and Android phone steps to `deploy/README.md`, including turning battery optimization off for the ntfy app. Verify by following them with the owner
 
 ## 9. End to end
 

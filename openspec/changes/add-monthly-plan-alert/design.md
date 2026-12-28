@@ -55,13 +55,13 @@ All amounts are integer cents, as elsewhere. Dates use the configured time zone.
 `buildAlert(inputs, today)` returns the text, the private-mode text, and the list of figures behind it. Preview returns that directly. Sending records the day in `alerts_sent` before publishing, so a crash or a restart cannot send twice; a failed publish is retried hourly for that day only.
 
 **7. Timing lives in the server's existing timer.**
-Each minute tick checks whether the configured local time (default `08:00`, `America/New_York`) has passed and today is not in `alerts_sent`. A start after the time and before 20:00 sends at once. A sync is requested first if the last success is over 6 hours old and the allowance permits, so the morning numbers are fresh.
+Each minute tick checks whether the configured local time (`08:00`, `America/New_York`, as the owner confirmed) has passed and today is not in `alerts_sent`. A start after the time and before 20:00 sends at once. A sync is requested first if the last success is over 6 hours old and the allowance permits, so the morning numbers are fresh.
 
 **8. ntfy on the same server, with its own name and login.**
 - ntfy runs as its own service on `127.0.0.1`, behind Caddy at its own hostname, which is DNS-only at Cloudflare and has no Access in front, since the phone app cannot use it.
 - `auth-default-access` is `deny-all`. One ntfy user for the phone can read the topic. One token for the finance server can only publish to it.
 - The finance server publishes over `127.0.0.1`, so an alert never leaves the machine to be sent.
-- For an iPhone, `upstream-base-url` is set to `https://ntfy.sh`. ntfy then forwards only a message id so Apple wakes the app, and the phone fetches the text from the owner's server. Android needs no upstream.
+- The owner's phone is Android. For a server of your own, the Android app holds its own connection to it (ntfy calls this instant delivery), so `upstream-base-url` stays unset and nothing passes through ntfy.sh or Google. An iPhone would need that upstream; it is not set up here.
 - Memory is capped in the unit, as for the finance service.
 *Instead of* ntfy.sh directly or Pushover: the owner chose to keep amounts on the server. *Instead of* push from the Expo app: that needs a native build and an Apple developer account.
 
@@ -78,7 +78,7 @@ A notification's title and body both show on a lock screen, so hiding amounts me
 - [Card data arrives about a day late, so "charged" lags] → The alert gives the date its numbers are from.
 - [The matching window pairs the wrong transaction with an item] → One transaction pays one item, the plan shows which transaction paid what, and the owner can clear it.
 - [ntfy adds a public name on the server] → Deny-all by default, one read user, a publish-only token, and it holds one short message a day.
-- [iPhone delivery depends on ntfy.sh and Apple] → Only a message id passes through them. If either is down, the alert arrives when the app is next opened.
+- [Android may put the ntfy app to sleep to save battery, delaying the alert] → The phone steps turn battery optimization off for the app, and the three-morning check in the tasks watches the arrival time.
 - [A notification with amounts is readable on a locked phone] → Private mode.
 - [The server shares 2 GB with Cap Court] → ntfy is small and capped. The calculation is a few queries once a day.
 
@@ -95,5 +95,4 @@ Rollback: clear the ntfy settings in `/etc/finance.env` and restart; no alert is
 
 ## Open Questions
 
-- The hostname for ntfy. It is a parameter of the setup step.
-- Whether the phone is an iPhone or Android. It only decides whether `upstream-base-url` is set.
+- The hostname for ntfy. It is a parameter of the setup step. The owner is choosing between a name under `capcourt.app` and a new domain.
