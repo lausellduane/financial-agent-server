@@ -16,7 +16,7 @@ Knowing what was spent last month does not stop Duane from running short this mo
 - Delivery is by **ntfy running on the same Vultr server**, so the amounts are not held by a notification company.
 - The owner can preview today's alert and send a test.
 
-The alert goes out at 8:00 a.m. Eastern, which the owner confirmed on 2026-12-28. One proposed default is not yet confirmed: that the second line (charged against paid) is included.
+The owner confirmed both on 2026-12-28: the alert goes out at 8:00 a.m. Eastern, and it includes the second line (charged against paid).
 
 Not in this change: per-category budgets, any advice about what to pay, changing a payment at a bank, and the screens in `financial-agent-ui`.
 
