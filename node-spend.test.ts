@@ -1041,6 +1041,47 @@ test("brokerage buys, sells and reinvestments are neither spending nor income", 
   setCompleteChatForTests(null);
 });
 
+test("a car loan payment is its own category, apart from insurance and fuel", async () => {
+  let modelCalls = 0;
+  setCompleteChatForTests(async () => {
+    modelCalls += 1;
+    throw new Error("no live model in tests");
+  });
+  const uploaded = await upload(
+    csv([
+      "2026-11-17,DIRECT DEBIT SETOYOTA FIN/EAUTO FINAN (Cash),-451.91",
+      "2026-11-18,GEICO AUTO INS,-262.49",
+      "2026-11-19,SHELL OIL 5567,-40.00",
+      "2026-11-20,CAPITAL ONE AUTOPAY,-300.00",
+    ]),
+  );
+  assert.equal(uploaded.status, 200);
+  assert.equal(uploaded.body.uncategorized, 0);
+  // Every row is settled by a rule.
+  assert.equal(modelCalls, 0);
+
+  const response = await fetch(`${base}/api/report`);
+  const body = (await response.json()) as {
+    months: { month: string; totalCents: number; categories: { name: string; cents: number }[] }[];
+  };
+  const november = body.months.find((month) => month.month === "2026-11");
+  assert.ok(november);
+  const byName = new Map(november.categories.map((row) => [row.name, row.cents]));
+  assert.equal(byName.get("Car payment"), 45191);
+  assert.equal(byName.get("Car insurance"), 26249);
+  assert.equal(byName.get("Gas/auto"), 4000);
+  // The loan payment is spending. The card autopay is not.
+  assert.equal(november.totalCents, 45191 + 26249 + 4000);
+
+  const payment = await ask("How much was my car payment?");
+  assert.match(payment, /Southeast Toyota Finance/);
+  assert.match(payment, /Total: \$451\.91/);
+  const insurance = await ask("How much was car insurance?");
+  assert.match(insurance, /Total: \$262\.49/);
+  assert.doesNotMatch(insurance, /Toyota/);
+  setCompleteChatForTests(null);
+});
+
 test("GET /api/report nets an unsigned Chipotle debit-card return in dining", async () => {
   setCompleteChatForTests(async () => {
     throw new Error("rules cover these merchants");

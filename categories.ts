@@ -12,6 +12,7 @@ export const CATEGORIES = [
   "healthcare",
   "insurance/health",
   "insurance/auto",
+  "car-payment",
   "transfers",
   "credit-cards",
   "income",
@@ -25,7 +26,7 @@ export const CATEGORIES = [
 export type Category = (typeof CATEGORIES)[number];
 
 // Bump this when merchant rules change so a stored ledger is rechecked once.
-export const CATEGORY_RULES_VERSION = "16";
+export const CATEGORY_RULES_VERSION = "17";
 
 // "money-in" holds deposits that are neither income nor a refund: a generic
 // direct deposit, an ACH credit, a tax refund, Social Security, a check
@@ -565,6 +566,25 @@ function isAutoInsurance(text: string): boolean {
 }
 
 // Lender payments only. Lowe's and a bare "HOME" are not a mortgage.
+// The monthly payment on a car loan or lease, by the lender's name or by loan
+// wording. It is spending, and it is not insurance, fuel, or a card payment.
+// A dealer or a service department is not a lender, so a brand name alone
+// ("FRED ANDERSON TOYOTA SERVICE") does not match, and neither does a card
+// autopay ("CAPITAL ONE AUTOPAY").
+function isCarPayment(text: string): boolean {
+  if (/\b(CAR|AUTO|VEHICLE|TRUCK)\s+(LOAN|LEASE|FINANCE|FINANCING|NOTE)\b/.test(text)) return true;
+  if (
+    /(^|[^A-Z0-9])(SE\s*)?(TOYOTA|LEXUS|HONDA|ACURA|NISSAN|INFINITI|HYUNDAI|KIA|SUBARU|MAZDA|BMW|AUDI|VOLVO|TESLA)\s+(MOTORS?\s+)?(FIN|FINAN|FINANCE|FINANCIAL|CREDIT|ACCEPTANCE)\b/.test(
+      text,
+    )
+  ) {
+    return true;
+  }
+  return /\b(FORD\s+(MOTOR\s+)?(CREDIT|CR)|GM\s+FINANCIAL|ALLY\s+AUTO|CHRYSLER\s+CAPITAL|VW\s+CREDIT|MERCEDES[- ]BENZ\s+FIN\w*|CAPITAL\s+ONE\s+AUTO\s+FIN\w*|CHASE\s+AUTO\s+FIN\w*|SANTANDER\s+CONSUMER|CARMAX\s+AUTO\s+FIN\w*|WESTLAKE\s+FINANCIAL|AMERICAN\s+HONDA\s+FIN\w*|NMAC)\b/.test(
+    text,
+  );
+}
+
 function isMortgagePayment(text: string): boolean {
   if (/\b(MORTGAGES?|HOME\s+LOAN)\b/.test(text)) return true;
   if (
@@ -813,6 +833,9 @@ export function categorizeNarrative(
   // A mortgage payment to a bank is still a mortgage. The institution check
   // would otherwise call every outflow a transfer.
   if (isMortgagePayment(text)) return "housing/mortgage";
+  // Before the card and bank rules: an auto lender's name often contains a
+  // bank's ("CHASE AUTO FINANCE"), and the payment is spending either way.
+  if (isCarPayment(text)) return "car-payment";
   if (isCreditCardPayment(text)) return "credit-cards";
   // A credit-union or bank line is not a Shell/Mobil station, even when the
   // institution's name contains that brand. Money sent to or received from
@@ -898,7 +921,8 @@ subscriptions = Netflix, Disney+/Hulu, Peacock, Ring, Cloudflare, Xbox Game Pass
 utilities/telecom = power, county or municipal water and sewer, natural gas, phone, internet. ATT is utilities/telecom. A city gas bill is utilities/telecom. Lowe's is not a utility.
 healthcare = doctors, dental, OBGYN, clinics, and pharmacies such as Walgreens, CVS, and Rite Aid. Not an insurance premium.
 insurance/health = health-insurance premiums such as Blue Cross, BCBS, Aetna, or Cigna. Not a doctor and not a pharmacy.
-insurance/auto = car insurance such as GEICO, Progressive, PROG PREMIER INS, State Farm, Allstate, Nationwide, Erie, or USAA. Not a store, not a doctor, and not a credit-card autopay.
+insurance/auto = car insurance such as GEICO, Progressive, PROG PREMIER INS, State Farm, Allstate, Nationwide, Erie, or USAA. Not a store, not a doctor, not a credit-card autopay, and not a car loan payment.
+car-payment = the monthly payment on a car loan or lease to an auto lender such as Toyota Financial, Southeast Toyota Finance, Honda Finance, Ford Credit, GM Financial, or Ally Auto. Not car insurance, not a gas station, not a repair shop, and not a dealer's service department.
 transfers = PayPal, Zelle, Venmo, wires, account-to-account transfers, 529 contributions, student-loan payments, and fee rebates. A debit-card return or refund is not a transfer: it keeps that merchant's spending category, or other when the merchant is unknown. A card purchase paid through PayPal (PAYPAL *MERCHANT) is that merchant's category, not a transfer.
 credit-cards = payments to a credit-card issuer such as Chase, Amex, Synchrony, or Capital One, including CAUTOPAY, AUTOPAY, EPAYMENT, and BANKPAYMENT. Not a card purchase at a store and not car insurance.
 income = paychecks, payroll direct deposits, dividends, and interest earned. Not a generic DIRECT DEPOSIT, a PayPal transfer, a 529 contribution, a student-loan payment, a refund, or a fee rebate.

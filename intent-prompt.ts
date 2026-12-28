@@ -11,7 +11,7 @@ op is sum, list, max, or count.
 dateFrom and dateTo are YYYY-MM-DD or null.
 combine is "or" when any category or merchant should match (gas and coffee). combine is "and" when a merchant narrows a category.
 Leave income, transfers, and credit-cards out of categories unless the user asked for income, paychecks, earnings, deposits, transfers, PayPal, Zelle, Venmo, or credit-card payments.
-A mortgage or housing question is housing/mortgage only. A bills question is utilities/telecom only. Health insurance is insurance/health only, not car insurance. Car insurance is insurance/auto only and does not include credit-card autopay. A credit-card payment question is credit-cards only. Do not answer those with healthcare, home, or another nearby category.
+A mortgage or housing question is housing/mortgage only. A bills question is utilities/telecom only. Health insurance is insurance/health only, not car insurance. Car insurance is insurance/auto only and does not include credit-card autopay. A car payment, car loan, or car lease question is car-payment only, not insurance/auto and not gas/auto. A credit-card payment question is credit-cards only. Do not answer those with healthcare, home, or another nearby category.
 If the user names a new category, replace the previous categories. Keep the previous categories only when the user is excluding or correcting a charge.
 If nothing in the list fits, return an empty categories array.
 Do not return transaction indexes, code, or rows.

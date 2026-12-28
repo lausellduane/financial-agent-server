@@ -129,6 +129,10 @@ const CATEGORY_PATTERNS: { category: Category; pattern: RegExp }[] = [
     pattern: /\b((?:car|auto|vehicle)\s+insurance)\b/i,
   },
   {
+    category: "car-payment",
+    pattern: /\b((?:car|auto|vehicle|truck)\s+(?:payments?|loans?|notes?|lease)|auto\s+financ\w*)\b/i,
+  },
+  {
     category: "insurance/health",
     pattern: /\b((?:health|medical)\s+insurance|insurance)\b/i,
   },
