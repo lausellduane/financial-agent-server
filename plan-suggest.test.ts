@@ -201,6 +201,9 @@ test("payments leaving cash that arrive on no synced card are listed as a card t
     items: [item(1, { kind: "card-payment", name: "Store Card", match: "store card payment" })],
   });
   assert.deepEqual(planned.unsyncedCards, []);
+  // A shorter rule that reads the same rows counts too.
+  const loose = suggest(rows, { items: [item(1, { kind: "card-payment", name: "Store Card", match: "STORE CARD" })] });
+  assert.deepEqual(loose.unsyncedCards, []);
   const dismissed = suggest(rows, { dismissed: [{ kind: "card-payment", merchant: "Store Card Payment" }] });
   assert.deepEqual(dismissed.unsyncedCards, []);
 });

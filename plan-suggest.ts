@@ -4,7 +4,7 @@
 
 import type { AccountRecord } from "./ledger-store.js";
 import { isSpendingCategory } from "./monthly-spend.js";
-import type { PlanBasis, PlanItem, PlanKind, PlanTx } from "./plan.js";
+import { rowMatches, type PlanBasis, type PlanItem, type PlanKind, type PlanTx } from "./plan.js";
 import { unpairedCashCardPayments } from "./plan-match.js";
 import { addMonths, monthOf, type PlanSchedule } from "./plan-schedule.js";
 
@@ -240,7 +240,8 @@ export function suggestPlan(input: {
     const latest = sorted[sorted.length - 1];
     if (!latest || new Set(sorted.map((row) => monthOf(row.date))).size < 2) continue;
     if (dismissedCards.has(key(latest.merchant))) continue;
-    if (confirmed.some((item) => item.kind === "card-payment" && key(item.match) === key(latest.merchant))) continue;
+    // Already in the plan when a card payment's rule reads these rows.
+    if (confirmed.some((item) => item.kind === "card-payment" && item.accountId === null && rowMatches(latest, item.match))) continue;
     unsyncedCards.push({ match: latest.merchant, basis: basisOf(sorted) });
   }
   unsyncedCards.sort((a, b) => a.match.localeCompare(b.match));

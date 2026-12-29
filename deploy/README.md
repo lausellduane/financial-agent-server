@@ -150,6 +150,43 @@ The app does the same through `PUT /api/accounts/:id`. `docs/account-sync.md` de
 - **To replace it**, make a new setup token on SimpleFIN's site and run `finance-simplefin-claim` again.
 - **To drop one bank**, remove its connection on SimpleFIN's site, or set its accounts to `ignored`.
 
+## The daily alert on your phone
+
+The alert is published to ntfy, a small notification server that runs on this same machine. The finance server hands it the alert over `127.0.0.1`, so the text never leaves the server to be sent. Your phone reads it from `ntfy.example.com` with a login of its own.
+
+1. **Add a DNS record** for the ntfy name, type `A`, pointing at the server, with the proxy **off** (DNS only, grey cloud). It stays off: the ntfy app cannot pass a Cloudflare Access sign-in, so this name is guarded by ntfy's own login instead.
+2. **Run the setup with the ntfy name.** It installs ntfy from ntfy's own package source, binds it to `127.0.0.1`, refuses everything without a sign-in, makes a publish-only token for the finance server and writes it to `/etc/finance.env`, caps its memory, and adds the name to Caddy.
+
+   ```bash
+   scp deploy/setup-vultr.sh root@SERVER_IP:/root/
+   ```
+
+   ```bash
+   ssh root@SERVER_IP 'FINANCE_NTFY_DOMAIN=ntfy.example.com bash /root/setup-vultr.sh NAME'
+   ```
+
+   Before it finishes, the step asks ntfy for the alert topic with no sign-in, tries to publish with no sign-in, and tries to read with the finance server's token. If any of the three is allowed, it stops ntfy, switches it off and tells you; the finance server is left as it was. Later runs of the setup keep ntfy without the variable.
+3. **Make the phone's login.** Sign in to the server yourself and run this. It asks you to choose a password, which does not show as you type, and then prints the topic name and the address to enter in the app.
+
+   ```bash
+   finance-ntfy-phone
+   ```
+
+4. **On the Android phone:**
+   1. Install **ntfy** from Google Play or F-Droid.
+   2. In the app's settings, under users, add a user for `https://ntfy.example.com` with the name `phone` and the password you chose.
+   3. Tap **+** to subscribe. Enter the topic name the command printed, turn on **Use another server**, and enter `https://ntfy.example.com`.
+   4. Leave **instant delivery** on for this subscription. The app then holds its own connection to your server, and nothing passes through ntfy.sh or Google. It shows a small permanent notification while it does.
+   5. In Android's settings, open Apps, ntfy, Battery, and choose **Unrestricted** (on some phones: turn battery optimization off). Without this Android can put the app to sleep and the alert arrives late.
+5. **Send a test.** In the app, or with the route `POST /api/alert/test`. A notification titled "Test from your finance app" should arrive within a few seconds. A test does not count as the day's alert.
+6. **Check the preview** (`GET /api/alert/preview`) against your bank's site, then leave it. The alert goes out at 8:00 a.m. Eastern. `PUT /api/alert/settings` changes the time, the time zone, and whether amounts are left out of the notification.
+
+If the server is down at 8:00, the alert goes out when it starts, unless that is after 8:00 p.m. If ntfy cannot be reached, sending is tried again each hour for the rest of that day. `docs/monthly-plan-alert.md` describes the plan, the alert's arithmetic and the routes.
+
+**To stop the alerts**, empty the `NTFY_URL=` line in `/etc/finance.env` and run `systemctl restart finance`. The plan stays. `systemctl disable --now ntfy` switches ntfy itself off.
+
+The exact menu names in the ntfy app can differ between versions; ntfy's own guide is at <https://docs.ntfy.sh/subscribe/phone/>.
+
 ## Day to day
 
 | Command | What it does |
@@ -158,6 +195,8 @@ The app does the same through `PUT /api/accounts/:id`. `docs/account-sync.md` de
 | `ssh root@SERVER_IP finance-backup` | Copies the ledger now |
 | `ssh root@SERVER_IP finance-accounts` | The synced accounts and their roles |
 | `ssh root@SERVER_IP finance-simplefin-check` | What the banks return, with no amounts |
+| `finance-ntfy-phone` (on the server, yourself) | Makes or keeps the phone's ntfy login and says what to enter in the app |
+| `ssh root@SERVER_IP 'journalctl -u ntfy -n 30 --no-pager'` | ntfy's latest log lines |
 | `ssh root@SERVER_IP 'journalctl -u finance -n 50 --no-pager'` | The latest log lines |
 | `ssh root@SERVER_IP 'systemctl status finance --no-pager'` | Whether it is running, and its memory |
 
@@ -177,6 +216,8 @@ The server reads these from its environment. On the hosted server the first six 
 | `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | The Cloudflare Access team and application the sign-in must come from |
 | `CLOUDFLARE_ACCOUNT_ID`, `WORKERS_AI_API_TOKEN` | For Workers AI. The token is a secret |
 | `SIMPLEFIN_ACCESS_URL` | The SimpleFIN access, a secret. Written by `finance-simplefin-claim`, never by hand |
+| `NTFY_URL`, `NTFY_TOPIC`, `NTFY_TOKEN` | Where the daily alert is published. The address must be on this machine. The token is a secret. Written by the setup script |
+| `ALERT_CLICK_URL` | The page a tap on the notification opens. Written by the setup script |
 | `WORKERS_AI_MODEL` | Only to override the default model |
 | `OLLAMA_HOST`, `OLLAMA_API_KEY`, `OLLAMA_MODEL` | Only with `LLM_PROVIDER=ollama` |
 | `CORS_ORIGIN` | Only for a UI served from another origin during development |

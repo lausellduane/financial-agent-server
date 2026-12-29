@@ -31,19 +31,19 @@
 
 ## 6. Delivery and timing
 
-- [ ] 6.1 Add `notify.ts`: publish to ntfy at a local address with a bearer token, with title, body, priority and a click link. Fake `fetch` in tests. Verify tests for success, refusal and unreachable, and that the token is in no error or log text
-- [ ] 6.2 Add the daily send to the server's timer: configured time and zone, record the day before publishing, hourly retry that day only, catch-up at start before 20:00. Verify with a fake clock for each scenario under "One alert each morning" and the "Delivery fails" scenario
-- [ ] 6.3 Ask for a sync before the morning alert when the last success is over 6 hours old and the allowance permits. Verify with a test that the alert waits for that sync and still sends if it fails
+- [x] 6.1 Add `notify.ts`: publish to ntfy at a local address with a bearer token, with title, body, priority and a click link. Fake `fetch` in tests. Verify tests for success, refusal and unreachable, and that the token is in no error or log text
+- [x] 6.2 Add the daily send to the server's timer: configured time and zone, record the day before publishing, hourly retry that day only, catch-up at start before 20:00. Verify with a fake clock for each scenario under "One alert each morning" and the "Delivery fails" scenario
+- [x] 6.3 Ask for a sync before the morning alert when the last success is over 6 hours old and the allowance permits. Verify with a test that the alert waits for that sync and still sends if it fails
 
 ## 7. API
 
-- [ ] 7.1 Add the `/api/plan` routes, with the month's totals still due and paid on `GET /api/plan`. Verify with route tests, including that the totals equal the sum of the items and that each route refuses a request with no sign-in
-- [ ] 7.2 Add `GET /api/alert/preview` (with any leading warning as its own field), `POST /api/alert/test`, and `GET` and `PUT /api/alert/settings` (reporting whether delivery is configured and when the last daily alert was sent). Verify with route tests that a preview sends nothing, a test does not count as the day's alert, and the last-sent time changes only after a daily send
-- [ ] 7.3 Document the plan, the alert's arithmetic and the routes in `docs/monthly-plan-alert.md`, with one worked example. Verify the example's numbers by running `buildAlert` on them
+- [x] 7.1 Add the `/api/plan` routes, with the month's totals still due and paid on `GET /api/plan`. Verify with route tests, including that the totals equal the sum of the items and that each route refuses a request with no sign-in
+- [x] 7.2 Add `GET /api/alert/preview` (with any leading warning as its own field), `POST /api/alert/test`, and `GET` and `PUT /api/alert/settings` (reporting whether delivery is configured and when the last daily alert was sent). Verify with route tests that a preview sends nothing, a test does not count as the day's alert, and the last-sent time changes only after a daily send
+- [x] 7.3 Document the plan, the alert's arithmetic and the routes in `docs/monthly-plan-alert.md`, with one worked example. Verify the example's numbers by running `buildAlert` on them
 
 ## 8. ntfy on the server
 
-- [ ] 8.1 Check ntfy's current documentation for installing on Ubuntu, `auth-default-access`, users and tokens, `behind-proxy`, and instant delivery to the Android app from a server of your own, and note any difference from design.md decision 8 in the PR. Verify by links to the pages read
+- [x] 8.1 Check ntfy's current documentation for installing on Ubuntu, `auth-default-access`, users and tokens, `behind-proxy`, and instant delivery to the Android app from a server of your own, and note any difference from design.md decision 8 in the PR. Verify by links to the pages read
 - [ ] 8.2 Add an ntfy step to `deploy/setup-vultr.sh`: install from ntfy's own package source, bind to `127.0.0.1`, deny-all, a read user for the phone, a publish-only token for the finance service written to `/etc/finance.env`, a memory cap, and a Caddy block for the hostname. Verify with `shellcheck`, `caddy validate` and `systemd-analyze verify` on the generated files
 - [ ] 8.3 Have the step refuse to finish if an unauthenticated request can read the topic. Verify by the step's own check when run on the server
 - [ ] 8.4 Add the ntfy and Android phone steps to `deploy/README.md`, including turning battery optimization off for the ntfy app. Verify by following them with the owner

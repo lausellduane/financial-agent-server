@@ -42,7 +42,9 @@ import {
 } from "./query-intent.js";
 import { buildMonthlySpend, type MonthSpend, type SpendEvent } from "./monthly-spend.js";
 import { spendCentsFor } from "./spend-cents.js";
-import { DEFAULT_ALERT_ZONE } from "./alert.js";
+import { alertTick, readAlertSettings, type AlertDeps } from "./alert-run.js";
+import { readNtfyConfig } from "./notify.js";
+import { publishNotification, registerPlanRoutes } from "./plan-routes.js";
 import type { PlanTx } from "./plan.js";
 import { recordPlanMatches } from "./plan-match.js";
 import { todayIn } from "./plan-schedule.js";
@@ -507,7 +509,33 @@ export function toPlanTxs(records: LedgerRecord[]): PlanTx[] {
 export async function matchPlanNow(): Promise<void> {
   const store = await nodeStore();
   if (!store.listPlanItems().length) return;
-  recordPlanMatches(store, toPlanTxs(store.load().records), todayIn(DEFAULT_ALERT_ZONE));
+  recordPlanMatches(store, toPlanTxs(store.load().records), todayIn(readAlertSettings(store).zone));
+}
+
+async function planTxs(): Promise<PlanTx[]> {
+  return toPlanTxs((await nodeStore()).load().records);
+}
+
+// What the daily alert needs. The sync beforehand is offered only when sync
+// is set up and today's allowance has room.
+export async function alertDeps(): Promise<AlertDeps> {
+  const store = await nodeStore();
+  let sync: AlertDeps["sync"];
+  try {
+    const deps = await syncDeps();
+    if (deps && manualSyncAllowedAt(store) === null) sync = () => runSync(deps, { manual: false });
+  } catch {
+    // Sync settings that cannot be read: the alert goes out on what is stored.
+  }
+  const click = process.env.ALERT_CLICK_URL?.trim();
+  return {
+    store,
+    txs: planTxs,
+    ntfy: readNtfyConfig(),
+    publish: publishNotification,
+    ...(sync ? { sync } : {}),
+    ...(click ? { click } : {}),
+  };
 }
 
 type OmittedRows = {
@@ -1154,6 +1182,8 @@ app.post("/api/sync", async (_req: Request, res: Response) => {
   }
 });
 
+registerPlanRoutes(app, { store: nodeStore, txs: planTxs });
+
 app.get("/api/health", (_req: Request, res: Response) => {
   const provider = llmProvider();
   res.json({
@@ -1231,6 +1261,17 @@ if (isNodeEntry) {
   };
   setTimeout(tick, 15_000).unref();
   setInterval(tick, 60_000).unref();
+  // The daily alert shares the minute tick. Its first check at start is what
+  // sends a morning alert the server was down for.
+  const alert = () => {
+    alertDeps()
+      .then((deps) => alertTick(deps))
+      .catch(() => {
+        console.error("The daily alert check failed.");
+      });
+  };
+  setTimeout(alert, 20_000).unref();
+  setInterval(alert, 60_000).unref();
   // Close the ledger file cleanly when the service is stopped or restarted.
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
     process.once(signal, () => {
