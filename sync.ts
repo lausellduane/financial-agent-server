@@ -117,6 +117,9 @@ export type SyncDeps = {
   maxRows: number;
   rulesVersion: string;
   now?: () => Date;
+  // Runs once a sync that stored something has finished, for work that
+  // follows from new rows. Its failure does not fail the sync.
+  afterRun?: () => void | Promise<void>;
 };
 
 export type SyncOutcome =
@@ -345,6 +348,13 @@ export async function runSync(deps: SyncDeps, options: { manual: boolean }): Pro
     deps.store.recordSyncRun(run);
   } catch {
     // The run itself is done. A status that could not be saved is not worth failing for.
+  }
+  if (!failed && deps.afterRun) {
+    try {
+      await deps.afterRun();
+    } catch {
+      console.error("The step after the sync failed.");
+    }
   }
   return { status: "done", run };
 }

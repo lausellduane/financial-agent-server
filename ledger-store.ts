@@ -1157,6 +1157,24 @@ export class LedgerStore {
     });
   }
 
+  // Remembers a suggestion the owner turned down, so it is not made again.
+  dismissPlanMerchant(kind: PlanKind, merchant: string, at: string = new Date().toISOString()): void {
+    this.sql.all(
+      "INSERT OR IGNORE INTO plan_dismissed (kind, merchant, dismissed_at) VALUES (?, ?, ?)",
+      kind,
+      merchant.trim(),
+      at,
+    );
+  }
+
+  dismissedPlanMerchants(): { kind: string; merchant: string }[] {
+    return this.sql
+      .all<{ kind: string; merchant: string }>(
+        "SELECT kind, merchant FROM plan_dismissed ORDER BY kind, merchant",
+      )
+      .map((row) => ({ kind: row.kind, merchant: row.merchant }));
+  }
+
   private readPlanStatus(row: PlanStatusRow): PlanStatus {
     return {
       itemId: Number(row.item_id),
@@ -1178,6 +1196,17 @@ export class LedgerStore {
         month,
       )
       .map((row) => this.readPlanStatus(row));
+  }
+
+  // Ledger rows that paid an item in a month before the given one, so they
+  // are not counted again for a later month.
+  planTransactionsBefore(month: string): number[] {
+    return this.sql
+      .all<{ transaction_id: number }>(
+        "SELECT transaction_id FROM plan_status WHERE month < ? AND transaction_id IS NOT NULL",
+        month,
+      )
+      .map((row) => Number(row.transaction_id));
   }
 
   planStatusFor(itemId: number, month: string): PlanStatus | null {
