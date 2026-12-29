@@ -10,7 +10,7 @@ Notes from the first real check of the SimpleFIN connection, on 2026-12-29, made
 | American Express | 2 | Two cards. One had no balance and no transactions |
 | Chase Bank | 1 | One card |
 | Best Buy card (Citibank) | none | Not linked yet: the account is locked at the bank, and the owner is sorting that out with them |
-| CareCredit (Synchrony) | none | Not in the output. Not yet known whether it was linked |
+| CareCredit (Synchrony) | none | Could not be linked: the connector failed with no clear message, while the account itself signs in normally. Planned for as staying unlinked |
 
 No problems were reported by SimpleFIN for the accounts that did come back.
 
@@ -54,4 +54,4 @@ Descriptions are in the bank's own wording and mixed case. On the cash account e
 - Core sweeps need a transfers rule before any synced row is categorized.
 - The card payment rule can key on `PAYMENT - THANK`.
 - The cash figure for the alert needs the open balance question answered.
-- Two institutions are still to be added. The sync treats an account that appears later as new, so they can join when they are linked.
+- Two cards are not linked, and one may never be. The sync treats an account that appears later as new, and the monthly plan lets a card payment belong to a card that is not synced.

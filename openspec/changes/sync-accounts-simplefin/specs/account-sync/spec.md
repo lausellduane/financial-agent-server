@@ -39,6 +39,10 @@ Every account the aggregator reports SHALL have a role of `cash`, `card` or `ign
 - **WHEN** a sync reports an account the app has not seen before
 - **THEN** the account is listed as needing a role, and no transaction or balance of it is stored
 
+#### Scenario: A card is linked weeks after the others
+- **WHEN** a card that could not be linked at first is linked later
+- **THEN** it appears as a new account needing a role, and the accounts already synced are unaffected
+
 #### Scenario: Owner gives an account a role
 - **WHEN** the owner sets a new account's role to `cash` or `card`
 - **THEN** the next sync stores that account's transactions and balance
@@ -80,6 +84,21 @@ A payment to a card SHALL NOT count as spending or as income, neither where it l
 - **WHEN** a merchant refund arrives on a `card` account
 - **THEN** it reduces spending for that merchant as a refund does today, and is not treated as a card payment
 
+### Requirement: Movements inside an account are not spending
+A row that only moves cash within a brokerage account, to or from its core position, SHALL NOT count as spending, as income or as a deposit.
+
+#### Scenario: Cash is swept into the core position
+- **WHEN** a row moving cash into the account's core position is synced
+- **THEN** monthly spending does not include it
+
+#### Scenario: Cash is redeemed from the core position
+- **WHEN** a row moving cash out of the account's core position is synced
+- **THEN** it is neither income nor a deposit
+
+#### Scenario: Interest on the swept cash
+- **WHEN** interest earned on the swept cash is synced
+- **THEN** it is income, as it is today
+
 ### Requirement: Balances are recorded
 At each successful sync the system SHALL record, for every `cash` and `card` account, the balance the bank reported and the time the bank reported it for. For a `card` account the amount owed SHALL be recorded as a positive number.
 
@@ -91,12 +110,20 @@ At each successful sync the system SHALL record, for every `cash` and `card` acc
 - **WHEN** a `card` account has an unpaid balance
 - **THEN** its recorded amount owed is positive, whichever sign the bank reports
 
+#### Scenario: A cash account that also holds securities
+- **WHEN** a `cash` account holds shares as well as cash
+- **THEN** the cash recorded for it is the spendable cash, without the value of the shares
+
 ### Requirement: First sync brings history
 When an account first gets a role of `cash` or `card`, the system SHALL fetch as much of its history as the aggregator provides, up to twelve months, and SHALL record the earliest date it holds for that account.
 
 #### Scenario: An account is linked for the first time
 - **WHEN** an account gets the role `cash` or `card`
 - **THEN** its available history, up to twelve months, is added to the ledger and the earliest synced date is recorded
+
+#### Scenario: A bank that keeps about three months
+- **WHEN** the aggregator has only about 90 days for an account
+- **THEN** those days are added, the fetch stops there without an error, and older history can still be uploaded
 
 ### Requirement: Sync status
 The system SHALL report when the last sync succeeded, the outcome of the last attempt, and any bank connection or account that failed, in words the owner can act on.

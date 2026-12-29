@@ -27,7 +27,7 @@ See proposal.md for why. What shapes the approach:
 ## Decisions
 
 **1. One table of plan items, one of monthly status.**
-`plan_items` holds name, kind, amount in cents, schedule, a match rule, the card account for a `card-payment`, and a state of `suggested`, `confirmed` or `dismissed`. `plan_status` holds one row per item and month: paid amount, the transaction that paid it, or a manual `paid` or `skipped`. Past months stay as recorded when an item changes.
+`plan_items` holds name, kind, amount in cents, schedule, a match rule, and a state of `suggested`, `confirmed` or `dismissed`. A `card-payment` also holds its card: either a synced `card` account, or, for a card that is not synced, no account and a match rule for how its payment reads on the cash account. `plan_status` holds one row per item and month: paid amount, the transaction that paid it, or a manual `paid` or `skipped`. Past months stay as recorded when an item changes.
 *Instead of* computing paid status each time from the ledger alone: manual corrections and edits to an item would have nowhere to live.
 
 **2. A schedule is one of three shapes.**
@@ -36,11 +36,11 @@ See proposal.md for why. What shapes the approach:
 
 **3. Suggestions come from merchant history, and are never auto-confirmed.**
 Over the last three full months, a merchant seen in at least two, with amounts within 20% of each other, in a spending category, becomes a suggested `bill` or `subscription` at the median amount and the usual day. Income rows grouped the same way become a suggested `income` item with its day pattern. Each suggestion keeps the dates and amounts it came from. A dismissed merchant is remembered.
-Card payments are not suggested: each `card` account without one is listed for the owner to fill in.
+Card payments are not suggested: each `card` account without one is listed for the owner to fill in. Card payments leaving the cash account that arrive on no synced card, seen in at least two of the last three months and grouped by their cleaned text, are listed the same way as cards that are not synced.
 *Instead of* asking the model: the rules are checkable and repeatable, and no ledger row goes to the model.
 
 **4. Matching a transaction to an item.**
-A `bill`, `subscription` or `income` item matches a transaction with the same cleaned merchant, dated from 7 days before to 10 days after the item's day, that has not already paid another item. The earliest such transaction pays it. A `card-payment` item is paid when payments arriving on its card in the calendar month reach its amount. Matching runs after each sync and each upload.
+A `bill`, `subscription` or `income` item matches a transaction with the same cleaned merchant, dated from 7 days before to 10 days after the item's day, that has not already paid another item. The earliest such transaction pays it. A `card-payment` item for a synced card is paid when payments arriving on that card in the calendar month reach its amount. For a card that is not synced, the cash side is used instead: rows leaving a `cash` account, categorized `credit-cards`, whose cleaned text matches the item's rule, summed over the calendar month. A cash-side row that also arrives on a synced card is never counted for a card that is not synced. Matching runs after each sync and each upload.
 Amounts are not part of the match for bills, because they vary; the posted amount is recorded.
 
 **5. The alert's arithmetic.**
@@ -48,7 +48,7 @@ Amounts are not part of the match for bills, because they vary; the posted amoun
 - *Next payday*: the earliest date after today in any confirmed income schedule. Today's own payday is skipped unless its pay has already matched.
 - *Due*: confirmed outflow items, not paid or skipped this month, whose date is before the next payday. That includes items whose date has passed, flagged overdue. For a part-paid card, the remainder.
 - *Spoken for* is due divided by cash, as a whole percentage. *Free* is cash minus due.
-- *Charged* is the sum of this month's spending rows on `card` accounts, net of refunds. *Paid* is the sum of payments arriving on them.
+- *Charged* is the sum of this month's spending rows on `card` accounts, net of refunds. *Paid* is the sum of payments arriving on them. Both cover synced cards only. A card that is not synced is named in the alert as left out, because its new charges cannot be seen.
 All amounts are integer cents, as elsewhere. Dates use the configured time zone.
 
 **6. One function builds the alert, another sends it.**
@@ -76,6 +76,7 @@ The fields the app reads from each route are listed in `financial-agent-ui`'s ch
 
 - [The alert says "covered" when a bill is missing from the plan] → Only confirmed items count and the preview lists them. Suggestions are re-run monthly and new ones are mentioned in the alert.
 - [A variable bill comes in above its expected amount] → The expected amount is the owner's figure. Once it posts, the real amount is recorded and the plan shows the difference.
+- [A card that is not synced can be charged without the app seeing it, so "cards are down" may be wrong for the owner's debt as a whole] → The alert names each card it left out, every day, so the line is never read as covering all cards.
 - [Card data arrives about a day late, so "charged" lags] → The alert gives the date its numbers are from.
 - [The matching window pairs the wrong transaction with an item] → One transaction pays one item, the plan shows which transaction paid what, and the owner can clear it.
 - [ntfy adds a public name on the server] → Deny-all by default, one read user, a publish-only token, and it holds one short message a day.
