@@ -50,7 +50,7 @@
 
 ## 9. End to end
 
-- [ ] 9.1 On the server with the owner: add the DNS record for `ntfy.capcourt.app`, run the ntfy step, sign in on the phone, and send a test. Verify the test arrives
+- [x] 9.1 On the server with the owner: add the DNS record for `ntfy.capcourt.app`, run the ntfy step, sign in on the phone, and send a test. Verify the test arrives
 - [ ] 9.2 With the owner: review suggestions, confirm the plan, set each card's payment. Verify the preview's cash and due items against the bank's site and the owner's own list
 - [ ] 9.3 Leave the daily alert on for three mornings. Verify with the owner that one alert arrived each day at the set time and that its numbers matched the preview
 
