@@ -22,6 +22,33 @@ export function maskDigits(description: string): string {
   return description.replace(/\d/g, "#").replace(/\s+/g, " ").trim();
 }
 
+// The first two words of a description, digits masked: enough to tell kinds of
+// rows apart ("PURCHASE INTO", "DEBIT CARD") without the rest.
+function leadingWords(description: string): string {
+  return maskDigits(description).split(" ").slice(0, 2).join(" ").toUpperCase();
+}
+
+function commonest(descriptions: string[], limit: number): [string, number][] {
+  const counts = new Map<string, number>();
+  for (const description of descriptions) {
+    const key = leadingWords(description);
+    if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, limit);
+}
+
+// How the available balance compares with the balance, as a share. It says
+// whether the two are the same figure without showing either.
+function availableShare(account: SimplefinAccount): string {
+  if (account.availableBalance === null) return "not given";
+  const balance = Number(account.balance);
+  const available = Number(account.availableBalance);
+  if (!account.balance || !Number.isFinite(balance) || !Number.isFinite(available)) return "given";
+  if (available === balance) return "same as balance";
+  if (balance === 0) return "differs from a zero balance";
+  return `${Math.round((available / balance) * 100)}% of balance`;
+}
+
 export type DescribeOptions = {
   // List the distinct descriptions of money-in rows (how payments and refunds
   // read), with digits masked. Off leaves descriptions out entirely.
@@ -42,7 +69,7 @@ function describeAccount(account: SimplefinAccount, options: DescribeOptions): s
   lines.push(`${account.institution || "(no bank name)"} / ${account.name || "(no account name)"}`);
   lines.push(
     `  currency ${account.currency || "not given"}; balance sign: ${sign(account.balance)}; ` +
-      `available balance: ${account.availableBalance === null ? "not given" : "given"}; ` +
+      `available balance: ${availableShare(account)}; ` +
       `balance date: ${day(account.balanceDate)}`,
   );
   if (!account.transactions.length) {
@@ -57,6 +84,15 @@ function describeAccount(account: SimplefinAccount, options: DescribeOptions): s
   lines.push(
     `  time of purchase given on ${withTime} of ${posted.length}; empty descriptions: ${blank}`,
   );
+  if (options.descriptions) {
+    for (const [label, rows] of [["money-out", moneyOut], ["money-in", moneyIn]] as const) {
+      if (!rows.length) continue;
+      const kinds = commonest(rows.map((tx) => tx.description), 10)
+        .map(([words, count]) => `${words} (${count})`)
+        .join(", ");
+      lines.push(`  commonest first words of ${label} rows: ${kinds}`);
+    }
+  }
   if (options.descriptions && moneyIn.length) {
     const distinct = [...new Set(moneyIn.map((tx) => maskDigits(tx.description)).filter(Boolean))];
     const shown = distinct.slice(0, options.maxDescriptions ?? 8);
