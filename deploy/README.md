@@ -150,6 +150,60 @@ The app does the same through `PUT /api/accounts/:id`. `docs/account-sync.md` de
 - **To replace it**, make a new setup token on SimpleFIN's site and run `finance-simplefin-claim` again.
 - **To drop one bank**, remove its connection on SimpleFIN's site, or set its accounts to `ignored`.
 
+## The monthly plan
+
+The daily alert counts only what you have confirmed. Until the app has a plan screen, the plan is kept with `finance-plan` on the server. It shows amounts, so run it yourself in a terminal you trust. It calls no model and sends nothing.
+
+1. **See what the ledger suggests.** Suggestions need two full months of history. Each one shows the charges it came from.
+
+   ```bash
+   finance-plan suggestions
+   ```
+
+2. **Confirm or dismiss each one** by the id shown. An amount and a day can be given to change it as it goes in. A dismissed one is not suggested again.
+
+   ```bash
+   finance-plan confirm 3
+   ```
+
+   ```bash
+   finance-plan confirm 4 125 12
+   ```
+
+   ```bash
+   finance-plan dismiss 5
+   ```
+
+3. **Set each card's monthly payment.** Card payments are never guessed. `finance-plan cards` numbers the synced cards; give the number, the amount and the day of the month.
+
+   ```bash
+   finance-plan card 1 250 20
+   ```
+
+   For a card that is not synced, give its name and how its payment reads where it leaves the cash account. `finance-plan suggestions` shows that text for payments it has seen.
+
+   ```bash
+   finance-plan unsynced "Store Card" "STORE CARD PAYMENT" 100 19
+   ```
+
+4. **Add anything it missed**, such as a payday or a bill paid by check. The last word is the text a transaction must carry.
+
+   ```bash
+   finance-plan add income "Pay" 2500 biweekly:2026-12-04 "ACME INC"
+   ```
+
+5. **Check the result.** The first shows the month with what is paid and still due; the second shows today's alert as it would be sent, and sends nothing.
+
+   ```bash
+   finance-plan
+   ```
+
+   ```bash
+   finance-plan preview
+   ```
+
+`finance-plan help` lists every command, including changing an amount (`set`), removing an item, and marking a month paid or skipped by hand.
+
 ## The daily alert on your phone
 
 The alert is published to ntfy, a small notification server that runs on this same machine. The finance server hands it the alert over `127.0.0.1`, so the text never leaves the server to be sent. Your phone reads it from `ntfy.example.com` with a login of its own.
@@ -195,6 +249,7 @@ The exact menu names in the ntfy app can differ between versions; ntfy's own gui
 | `ssh root@SERVER_IP finance-backup` | Copies the ledger now |
 | `ssh root@SERVER_IP finance-accounts` | The synced accounts and their roles |
 | `ssh root@SERVER_IP finance-simplefin-check` | What the banks return, with no amounts |
+| `ssh root@SERVER_IP finance-plan` | This month's plan. `finance-plan help` lists the rest |
 | `finance-ntfy-phone` (on the server, yourself) | Makes or keeps the phone's ntfy login and says what to enter in the app |
 | `ssh root@SERVER_IP 'journalctl -u ntfy -n 30 --no-pager'` | ntfy's latest log lines |
 | `ssh root@SERVER_IP 'journalctl -u finance -n 50 --no-pager'` | The latest log lines |

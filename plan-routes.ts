@@ -15,7 +15,7 @@ import { publish, readNtfyConfig, type NtfyConfig, type Notification, type Publi
 import { checkPlanItem, type PlanItem, type PlanTx } from "./plan.js";
 import { dueOccurrences, matchPlan, monthTotals, recordPlanMatches, type PlanItemMonth } from "./plan-match.js";
 import { addMonths, isIsoMonth, isTimeZone, monthOf, todayIn } from "./plan-schedule.js";
-import { suggestPlan } from "./plan-suggest.js";
+import { suggestPlan, type PlanSuggestions } from "./plan-suggest.js";
 
 export type PlanRouteDeps = {
   store: () => Promise<LedgerStore>;
@@ -84,6 +84,50 @@ function itemView(entry: PlanItemMonth, txs: Map<number, PlanTx>) {
   };
 }
 
+function findSuggestions(store: LedgerStore, txs: PlanTx[], today: string): PlanSuggestions {
+  return suggestPlan({
+    txs,
+    today,
+    accounts: store.listAccounts(),
+    // Stored suggestions are not "in the plan": only confirmed items keep a
+    // merchant from being suggested.
+    items: store.listPlanItems().filter((item) => item.state === "confirmed"),
+    dismissed: store.dismissedPlanMerchants(),
+  });
+}
+
+// Works out the suggestions and stores them, so each has an id to confirm or
+// dismiss. One that is no longer suggested, or whose figures changed, is
+// replaced; the rest keep their ids.
+export function refreshSuggestions(
+  store: LedgerStore,
+  txs: PlanTx[],
+  today: string,
+): { found: PlanSuggestions; suggestions: PlanItem[] } {
+  const found = findSuggestions(store, txs, today);
+  const key = (kind: string, match: string) => `${kind}|${match.trim().toUpperCase()}`;
+  const wanted = new Map(found.suggestions.map((one) => [key(one.kind, one.match), one]));
+  const kept = new Set<string>();
+  for (const item of store.listPlanItems().filter((one) => one.state === "suggested")) {
+    const want = wanted.get(key(item.kind, item.match));
+    const same =
+      want &&
+      want.amountCents === item.amountCents &&
+      JSON.stringify(want.schedule) === JSON.stringify(item.schedule) &&
+      JSON.stringify(want.basis) === JSON.stringify(item.basis);
+    if (same) kept.add(key(item.kind, item.match));
+    else store.removePlanItem(item.id);
+  }
+  for (const [id, one] of wanted) {
+    if (kept.has(id)) continue;
+    store.addPlanItem(
+      { name: one.name, kind: one.kind, amountCents: one.amountCents, schedule: one.schedule, match: one.match, accountId: null },
+      { state: "suggested", basis: one.basis },
+    );
+  }
+  return { found, suggestions: store.listPlanItems().filter((item) => item.state === "suggested") };
+}
+
 export function registerPlanRoutes(app: Express, deps: PlanRouteDeps): void {
   const clock = () => testNow?.() ?? deps.now?.() ?? new Date();
   const today = (store: LedgerStore) => todayIn(readAlertSettings(store).zone, clock());
@@ -93,17 +137,7 @@ export function registerPlanRoutes(app: Express, deps: PlanRouteDeps): void {
     res.status(500).json({ error: "Internal server error." });
   };
 
-  async function suggestionsFor(store: LedgerStore, txs: PlanTx[]) {
-    return suggestPlan({
-      txs,
-      today: today(store),
-      accounts: store.listAccounts(),
-      // Stored suggestions are not "in the plan": only confirmed items keep
-      // a merchant from being suggested.
-      items: store.listPlanItems().filter((item) => item.state === "confirmed"),
-      dismissed: store.dismissedPlanMerchants(),
-    });
-  }
+  const suggestionsFor = (store: LedgerStore, txs: PlanTx[]) => findSuggestions(store, txs, today(store));
 
   app.get("/api/plan", async (_req: Request, res: Response) => {
     res.set("Cache-Control", "no-store");
@@ -155,34 +189,12 @@ export function registerPlanRoutes(app: Express, deps: PlanRouteDeps): void {
     res.set("Cache-Control", "no-store");
     try {
       const store = await deps.store();
-      const found = await suggestionsFor(store, await deps.txs());
-      // Suggestions are stored so each has an id to confirm or dismiss. One
-      // that is no longer suggested, or whose figures changed, is replaced.
-      const key = (kind: string, match: string) => `${kind}|${match.trim().toUpperCase()}`;
-      const wanted = new Map(found.suggestions.map((one) => [key(one.kind, one.match), one]));
-      const kept = new Set<string>();
-      for (const item of store.listPlanItems().filter((one) => one.state === "suggested")) {
-        const want = wanted.get(key(item.kind, item.match));
-        const same =
-          want &&
-          want.amountCents === item.amountCents &&
-          JSON.stringify(want.schedule) === JSON.stringify(item.schedule) &&
-          JSON.stringify(want.basis) === JSON.stringify(item.basis);
-        if (same) kept.add(key(item.kind, item.match));
-        else store.removePlanItem(item.id);
-      }
-      for (const [id, one] of wanted) {
-        if (kept.has(id)) continue;
-        store.addPlanItem(
-          { name: one.name, kind: one.kind, amountCents: one.amountCents, schedule: one.schedule, match: one.match, accountId: null },
-          { state: "suggested", basis: one.basis },
-        );
-      }
+      const { found, suggestions } = refreshSuggestions(store, await deps.txs(), today(store));
       res.json({
         enoughHistory: found.enoughHistory,
         message: found.message,
         months: found.months,
-        suggestions: store.listPlanItems().filter((item) => item.state === "suggested"),
+        suggestions,
         cardsNeedingPayment: found.cardsNeedingPayment,
         unsyncedCards: found.unsyncedCards,
       });
