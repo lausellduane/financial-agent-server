@@ -48,6 +48,8 @@ import { publishNotification, registerPlanRoutes } from "./plan-routes.js";
 import type { PlanTx } from "./plan.js";
 import { recordPlanMatches } from "./plan-match.js";
 import { todayIn } from "./plan-schedule.js";
+import { findUploadRepeats } from "./upload-repeats.js";
+import type { SyncedRepeatRow, UploadedRow } from "./upload-repeats.js";
 import {
   bareReturnMatchesPurchase,
   cleanMerchantName,
@@ -467,7 +469,14 @@ export async function syncDeps(): Promise<SyncDeps | null> {
     categorize: categorizeSyncedRows,
     maxRows: MAX_LEDGER_ROWS,
     rulesVersion: CATEGORY_RULES_VERSION,
-    afterRun: matchPlanNow,
+    afterRun: async () => {
+      try {
+        await removeUploadRepeats();
+      } catch {
+        console.error("Removing uploaded rows the sync repeats failed.");
+      }
+      await matchPlanNow();
+    },
   };
 }
 
@@ -510,6 +519,28 @@ export async function matchPlanNow(): Promise<void> {
   const store = await nodeStore();
   if (!store.listPlanItems().length) return;
   recordPlanMatches(store, toPlanTxs(store.load().records), todayIn(readAlertSettings(store).zone));
+}
+
+// Removes uploaded rows that a synced account now holds too, and says how
+// many went. Runs after each sync and each upload that stored something, so
+// one transaction is counted once whichever way it arrived first.
+export async function removeUploadRepeats(): Promise<number> {
+  const store = await nodeStore();
+  const uploads = store.uploadedRowUploads();
+  if (!uploads.size) return 0;
+  const uploaded: UploadedRow[] = [];
+  const synced: SyncedRepeatRow[] = [];
+  for (const tx of toPlanTxs(store.load().records)) {
+    const row = { id: tx.id, date: tx.date, outCents: tx.outCents };
+    const uploadId = uploads.get(tx.id);
+    if (tx.accountId) synced.push({ ...row, accountId: tx.accountId });
+    else if (uploadId !== undefined) uploaded.push({ ...row, uploadId });
+  }
+  const repeats = findUploadRepeats(uploaded, synced);
+  if (!repeats.length) return 0;
+  const { removed } = store.removeUploadedRows(repeats);
+  if (removed) console.log(`Removed ${removed} uploaded rows that a synced account also holds.`);
+  return removed;
 }
 
 async function planTxs(): Promise<PlanTx[]> {
@@ -873,8 +904,23 @@ app.post(
       }
       // Rows dated inside a period the sync already covers may repeat synced
       // transactions. A bank export and the sync word one charge differently,
-      // so they cannot be matched. The upload goes through, with a count.
-      const overlap = saved.added ? await syncedOverlap(pending.map((row) => row.payload), layout) : null;
+      // so one row cannot be matched by itself. The upload goes through.
+      // Where the upload is plainly a synced account's statement, its paired
+      // rows are removed again and the warning counts only what is left.
+      let repeats = 0;
+      if (saved.added) {
+        try {
+          repeats = await removeUploadRepeats();
+        } catch {
+          console.error("Removing uploaded rows the sync repeats failed.");
+        }
+      }
+      const added = Math.max(0, saved.added - repeats);
+      const inSyncedDates = saved.added ? await syncedOverlap(pending.map((row) => row.payload), layout) : null;
+      const overlap =
+        inSyncedDates && inSyncedDates.rows > repeats
+          ? { rows: inSyncedDates.rows - repeats, since: inSyncedDates.since }
+          : null;
       if (saved.added) {
         try {
           await matchPlanNow();
@@ -901,9 +947,10 @@ app.post(
       res.json({
         message: "Data ingested successfully!",
         count: rows.length,
-        added: saved.added,
-        duplicates: rows.length - saved.added,
-        total: saved.total,
+        added,
+        duplicates: rows.length - added,
+        total: saved.total - repeats,
+        ...(repeats ? { repeatsRemoved: repeats } : {}),
         uncategorized,
         ...(overlap
           ? {

@@ -282,6 +282,86 @@ test("an upload that overlaps synced dates goes through with a warning and a cou
   assert.equal(again.body.syncedOverlap, undefined);
 });
 
+// A cash account with four transactions, for the tests on repeats.
+function busyBank(window: FetchWindow) {
+  const recent = (window.endDate ?? 0) > nowS - DAY;
+  return readAccountSet({
+    errlist: [],
+    connections: [{ conn_id: "CON-1", name: "Example Brokerage" }],
+    accounts: [
+      {
+        id: "ACT-cash",
+        name: "Cash Management (0001)",
+        conn_id: "CON-1",
+        currency: "USD",
+        balance: "9000.00",
+        "available-balance": "2790.00",
+        "balance-date": nowS,
+        transactions: recent
+          ? [
+              { id: "B1", posted: nowS - 12 * DAY, amount: "-40.00", description: "DEBIT CARD PURCHASE FOOD LION RALEIGH (Cash)" },
+              { id: "B2", posted: nowS - 9 * DAY, amount: "-18.50", description: "DEBIT CARD PURCHASE CHIPOTLE 1234 (Cash)" },
+              { id: "B3", posted: nowS - 6 * DAY, amount: "-86.20", description: "DEBIT CARD PURCHASE COSTCO WHSE (Cash)" },
+              { id: "B4", posted: nowS - 3 * DAY, amount: "2500.00", description: "DIRECT DEPOSIT EXAMPLE EMPLOYER (Cash)" },
+            ]
+          : [],
+      },
+    ].filter((a) => !window.accountIds || window.accountIds.includes(a.id)),
+  });
+}
+
+// The same four as the bank's own export words them, and one only the file has.
+const busyStatement = () =>
+  [
+    "Date,Description,Amount",
+    `${day(12)},FOOD LION #1234,-40.00`,
+    `${day(9)},CHIPOTLE ONLINE,-18.50`,
+    `${day(6)},COSTCO WHOLESALE,-86.20`,
+    `${day(3)},EXAMPLE EMPLOYER PAYROLL,2500.00`,
+    `${day(5)},PUBLIX,-12.00`,
+  ].join("\n");
+
+test("a statement uploaded after its account is synced keeps only the rows the sync lacks", async () => {
+  process.env.SIMPLEFIN_ACCESS_URL = ACCESS_URL;
+  setSimplefinForTests(async (window) => busyBank(window));
+  await call("POST", "/api/sync");
+  await call("PUT", "/api/accounts/ACT-cash", { role: "cash" });
+  const synced = await call("POST", "/api/sync");
+  assert.equal(synced.body.run.added, 4);
+
+  const first = await upload(busyStatement());
+  assert.equal(first.status, 200);
+  assert.equal(first.body.added, 1);
+  assert.equal(first.body.duplicates, 4);
+  assert.equal(first.body.repeatsRemoved, 4);
+  assert.equal(first.body.total, 5);
+  // One row is left inside the synced dates, and the warning counts only it.
+  assert.deepEqual(first.body.syncedOverlap, { rows: 1, since: day(12) });
+
+  // The same file again does not bring the four back.
+  const again = await upload(busyStatement());
+  assert.equal(again.body.added, 0);
+  assert.equal(again.body.total, 5);
+});
+
+test("a sync removes the rows of a statement that was uploaded first", async () => {
+  const first = await upload(busyStatement());
+  assert.equal(first.body.added, 5);
+  assert.equal(first.body.repeatsRemoved, undefined);
+
+  process.env.SIMPLEFIN_ACCESS_URL = ACCESS_URL;
+  setSimplefinForTests(async (window) => busyBank(window));
+  await call("POST", "/api/sync");
+  await call("PUT", "/api/accounts/ACT-cash", { role: "cash" });
+  const synced = await call("POST", "/api/sync");
+  assert.equal(synced.body.run.added, 4);
+
+  // Four synced rows and the one only the file had. An older row shows the total.
+  const older = await upload(["Date,Description,Amount", `${day(60)},SHELL OIL,-20.00`].join("\n"));
+  assert.equal(older.body.added, 1);
+  assert.equal(older.body.total, 6);
+});
+
 test("an upload with nothing synced has no warning", async () => {
   const plain = await upload(["Date,Description,Amount", `${day(2)},PUBLIX,-12.00`].join("\n"));
   assert.equal(plain.status, 200);

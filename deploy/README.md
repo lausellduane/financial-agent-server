@@ -139,7 +139,7 @@ The number is the one the list shows. The roles are:
 | `card` | A credit card | Its transactions, and what is owed |
 | `ignored` | Anything else, such as a retirement account | Nothing |
 
-The next sync after a role is set brings that account's history, about 90 days of it. Older months can still be uploaded as CSV files; an upload that overlaps synced dates goes through with a warning.
+The next sync after a role is set brings that account's history, about 90 days of it. Older months can still be uploaded as CSV files; when an upload is a statement of a synced account, the rows the sync also holds are removed, so nothing is counted twice.
 
 The app does the same through `PUT /api/accounts/:id`. `docs/account-sync.md` describes the routes.
 
