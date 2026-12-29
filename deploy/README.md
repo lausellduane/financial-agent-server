@@ -100,6 +100,29 @@ Leave `EXPO_PUBLIC_API_URL` unset, so the UI calls `/api` on its own name.
 
 The ledger starts empty. Upload your statements again through the UI. Uploading a file twice adds nothing, so there is no harm in overlapping exports.
 
+## Connecting the banks through SimpleFIN
+
+The server fetches accounts through SimpleFIN Bridge, a paid read-only aggregator. Your bank sign-ins are entered on SimpleFIN's pages, never into this app or its server.
+
+1. Subscribe at SimpleFIN Bridge and turn on two-factor sign-in for that account.
+2. On its site, link each bank. Note for each one whether you were sent to the bank's own site to approve, or typed the bank password into a form.
+3. On its site, create a **setup token** for a new app. It is a long line of letters and numbers, and it works once.
+4. On the server, claim it. You paste the token when asked; it does not show on the screen, and neither does what it is traded for.
+
+```bash
+ssh -t root@SERVER_IP finance-simplefin-claim
+```
+
+5. See what the banks return. The output has no amounts: balances are shown only as positive or negative, and digits in descriptions are masked.
+
+```bash
+ssh root@SERVER_IP finance-simplefin-check
+```
+
+`finance-simplefin-check --history` also says how far back each account goes. Each run uses a few of SimpleFIN's 24 requests a day.
+
+To end the server's access, disable the token on SimpleFIN's site. To replace it, make a new setup token and run the claim again.
+
 ## Day to day
 
 | Command | What it does |
@@ -124,6 +147,7 @@ The server reads these from its environment. On the hosted server the first six 
 | `NODE_ENV` | `production` on the server |
 | `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | The Cloudflare Access team and application the sign-in must come from |
 | `CLOUDFLARE_ACCOUNT_ID`, `WORKERS_AI_API_TOKEN` | For Workers AI. The token is a secret |
+| `SIMPLEFIN_ACCESS_URL` | The SimpleFIN access, a secret. Written by `finance-simplefin-claim`, never by hand |
 | `WORKERS_AI_MODEL` | Only to override the default model |
 | `OLLAMA_HOST`, `OLLAMA_API_KEY`, `OLLAMA_MODEL` | Only with `LLM_PROVIDER=ollama` |
 | `CORS_ORIGIN` | Only for a UI served from another origin during development |
