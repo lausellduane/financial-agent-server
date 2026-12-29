@@ -67,8 +67,7 @@ export const LEDGER_MIGRATIONS = [
 ];
 export const LEDGER_MIGRATION: string = LEDGER_MIGRATIONS[LEDGER_MIGRATIONS.length - 1] ?? "";
 
-// Durable Object SQL allows at most 100 bound parameters per statement, and
-// each row binds 4. The Node database uses the same batch size.
+// Rows are inserted in small batches: each row binds 4 parameters.
 const INSERT_BATCH = 25;
 const ALLOWED = new Set<string>([...CATEGORIES, "unknown"]);
 
@@ -78,8 +77,8 @@ function storedCategory(value: string): string {
 
 type SqlValue = string | number | null;
 
-// The few SQL calls the ledger needs. The Durable Object and the Node file
-// database each supply one, so both run the same statements.
+// The few SQL calls the ledger needs. node-ledger.ts supplies them over
+// SQLite.
 export type Sql = {
   all<T = Record<string, unknown>>(query: string, ...bindings: SqlValue[]): T[];
   // Runs fn so that either all of its writes are kept or none are.

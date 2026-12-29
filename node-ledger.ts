@@ -1,14 +1,13 @@
+import { DatabaseSync } from "node:sqlite";
 import { LedgerStore, type Sql } from "./ledger-store.js";
 
-export type NodeLedger = { store: LedgerStore; close: () => void };
+// `sql` is the raw driver, for tests that set up an old schema by hand.
+export type NodeLedger = { store: LedgerStore; sql: Sql; close: () => void };
 
 // The ledger on the Node server: one SQLite database. Give a file path to keep
 // it across restarts, or ":memory:" for a ledger that lasts as long as the
-// process (local development and the Node tests).
-//
-// node:sqlite is loaded here, at call time, so the Worker bundle never needs it.
+// process (local development and the tests).
 export async function openNodeLedger(location: string): Promise<NodeLedger> {
-  const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(location);
   if (location !== ":memory:") {
     // WAL keeps the nightly copy from blocking a write. Wait instead of
@@ -36,5 +35,5 @@ export async function openNodeLedger(location: string): Promise<NodeLedger> {
       }
     },
   };
-  return { store: new LedgerStore(sql), close: () => db.close() };
+  return { store: new LedgerStore(sql), sql, close: () => db.close() };
 }

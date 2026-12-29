@@ -82,7 +82,7 @@ if [[ -d "$code/.git" ]]; then
 else
   as_app git clone --quiet --branch "$BRANCH" "$REPO" "$code"
 fi
-# Only what the server needs to run: no test tools, no wrangler.
+# Only what the server needs to run: no test tools.
 ( cd "$code" && as_app npm ci --omit=dev --no-audit --no-fund --loglevel=error )
 note "$code at $(as_app git -C "$code" log -1 --format='%h %s')"
 

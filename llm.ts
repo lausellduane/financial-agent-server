@@ -1,6 +1,5 @@
 import { Ollama } from "ollama/browser";
 import process from "node:process";
-import { onWorkers } from "./access.js";
 import { DEFAULT_WORKERS_AI_MODEL } from "./constants.js";
 import { describeAiResult, workersAiText } from "./workers-ai-text.js";
 
@@ -15,8 +14,9 @@ export const LLM_TIMEOUT_MS = 20_000;
 export function llmProvider(): LlmProvider {
   const configured = process.env.LLM_PROVIDER?.trim().toLowerCase();
   if (configured === "workers-ai" || configured === "ollama") return configured;
-  // Unset and unknown values follow the runtime: Workers AI there, Ollama on Node.
-  return onWorkers() ? "workers-ai" : "ollama";
+  // Unset and unknown values mean Ollama, for local development. The hosted
+  // server sets LLM_PROVIDER=workers-ai.
+  return "ollama";
 }
 
 export function ollamaModel(): string {
@@ -47,11 +47,10 @@ type WorkersAiRun = (
 
 type WorkersAiInput = Parameters<WorkersAiRun>[1];
 
-// Workers AI from outside Cloudflare: the same models over its web API. Used
-// when the Node server runs with LLM_PROVIDER=workers-ai, where there is no
-// AI binding. Needs CLOUDFLARE_ACCOUNT_ID and WORKERS_AI_API_TOKEN (a token
-// that may only run Workers AI). The reply's `result` has the same shape the
-// binding returns.
+// Workers AI over its web API, used when LLM_PROVIDER=workers-ai. Needs
+// CLOUDFLARE_ACCOUNT_ID and WORKERS_AI_API_TOKEN (a token that may only run
+// Workers AI). The reply's `result` holds the model's answer, in one of the
+// shapes workers-ai-text.ts reads.
 export async function workersAiOverHttp(
   model: string,
   input: WorkersAiInput,
@@ -101,6 +100,14 @@ type OllamaChat = (args: {
   options: { temperature: number };
 }) => Promise<{ message: { content: string } }>;
 
+// Tests set this to stand in for Workers AI itself, so the request the app
+// builds and the reply shapes it reads are both still exercised.
+let testWorkersAi: WorkersAiRun | null = null;
+
+export function setWorkersAiForTests(run: WorkersAiRun | null): void {
+  testWorkersAi = run;
+}
+
 // Node tests set this so a categorization retry does not need a live Ollama.
 let testComplete: ((messages: ChatTurn[]) => Promise<string>) | null = null;
 
@@ -128,9 +135,8 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   });
 }
 
-// One chat completion. Workers AI on the Worker (through its binding), and
-// under Node either Ollama or, with LLM_PROVIDER=workers-ai, Workers AI over
-// its web API.
+// One chat completion: Ollama, or with LLM_PROVIDER=workers-ai, Workers AI
+// over its web API.
 // Callers must not send ledger rows. Categorization gets unknown merchant
 // names. Queries get the question and the previous intent only.
 export async function completeChat(
@@ -142,12 +148,8 @@ export async function completeChat(
   if (llmProvider() === "workers-ai") {
     const run =
       deps?.workersAi ??
-      (onWorkers()
-        ? async (model, input) => {
-            const { env } = await import("cloudflare:workers");
-            return env.AI.run(model, input);
-          }
-        : (model, input) => workersAiOverHttp(model, input));
+      testWorkersAi ??
+      ((model, input) => workersAiOverHttp(model, input));
     const result = await withTimeout(
       run(workersAiModel(), {
         messages,
