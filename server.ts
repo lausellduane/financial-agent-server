@@ -42,6 +42,10 @@ import {
 } from "./query-intent.js";
 import { buildMonthlySpend, type MonthSpend, type SpendEvent } from "./monthly-spend.js";
 import { spendCentsFor } from "./spend-cents.js";
+import { DEFAULT_ALERT_ZONE } from "./alert.js";
+import type { PlanTx } from "./plan.js";
+import { recordPlanMatches } from "./plan-match.js";
+import { todayIn } from "./plan-schedule.js";
 import {
   bareReturnMatchesPurchase,
   cleanMerchantName,
@@ -83,6 +87,8 @@ type LedgerRecord = {
   category: string | null;
   // Columns and sign saved with the row's upload. Null only for a legacy row.
   layout: UploadLayout | null;
+  // The synced account the row is on. Absent or null for an uploaded row.
+  accountId?: string | null;
 };
 
 // The server keeps one ledger. It is not split by identity: this server has
@@ -459,7 +465,49 @@ export async function syncDeps(): Promise<SyncDeps | null> {
     categorize: categorizeSyncedRows,
     maxRows: MAX_LEDGER_ROWS,
     rulesVersion: CATEGORY_RULES_VERSION,
+    afterRun: matchPlanNow,
   };
+}
+
+// Stored rows as the plan reads them: a date, the cleaned merchant, and an
+// amount that is positive for money leaving the account. On a file with no
+// signs, only income and other money in count as arriving.
+export function toPlanTxs(records: LedgerRecord[]): PlanTx[] {
+  if (!records.length) return [];
+  const fieldsFor = ruleContext(records);
+  const purchases = ledgerPurchases(records, fieldsFor);
+  const txs: PlanTx[] = [];
+  for (const record of records) {
+    const { fields, signed } = fieldsFor(record);
+    const narrative = rowNarrative(record.payload, fields.description);
+    const amountCents = parseAmountCents(fields.amount ? record.payload[fields.amount] : undefined);
+    if (!amountCents) continue;
+    const category: Category | "unknown" =
+      record.category && !needsCategory(record.category) ? (record.category as Category) : "unknown";
+    const purchaseMatch = bareReturnMatchesPurchase(narrative, signed, purchases);
+    let outCents: number;
+    if (signed) outCents = -amountCents;
+    else if (category === "income" || category === "money-in") outCents = -Math.abs(amountCents);
+    else outCents = spendCentsFor(narrative, amountCents, signed, category, purchaseMatch);
+    txs.push({
+      id: record.id,
+      date: normalizeDate(fields.date ? String(record.payload[fields.date] ?? "") : ""),
+      merchant: cleanMerchantName(narrative, amountCents, signed, purchaseMatch),
+      narrative,
+      category,
+      outCents,
+      accountId: record.accountId ?? null,
+    });
+  }
+  return txs;
+}
+
+// Marks plan items paid from the rows now in the ledger. Runs after each sync
+// and each upload that stored something.
+export async function matchPlanNow(): Promise<void> {
+  const store = await nodeStore();
+  if (!store.listPlanItems().length) return;
+  recordPlanMatches(store, toPlanTxs(store.load().records), todayIn(DEFAULT_ALERT_ZONE));
 }
 
 type OmittedRows = {
@@ -799,6 +847,13 @@ app.post(
       // transactions. A bank export and the sync word one charge differently,
       // so they cannot be matched. The upload goes through, with a count.
       const overlap = saved.added ? await syncedOverlap(pending.map((row) => row.payload), layout) : null;
+      if (saved.added) {
+        try {
+          await matchPlanNow();
+        } catch {
+          console.error("Plan matching after the upload failed.");
+        }
+      }
       const fields = rows[0] ? Object.keys(rows[0]) : [];
       const displayFields = rows.length ? pickDisplayFields(rows) : null;
       const columns = fields.map((field) => columnStats(rows, field));

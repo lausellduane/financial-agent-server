@@ -12,22 +12,22 @@
 
 ## 3. Suggestions
 
-- [ ] 3.1 Add `plan-suggest.ts`: recurring merchants and income patterns over the last three full months, each with the rows it came from. Verify with tests for a three-month subscription, a one-off, a bill that varies within 20%, and too little history
-- [ ] 3.2 Keep dismissed merchants out of later suggestions, list `card` accounts with no payment item, and list cards that are not synced from card payments on the cash account that arrive on no synced card. Verify with tests for all three
-- [ ] 3.3 Confirm no ledger row or merchant list from this path reaches the model. Verify with a test that fails if `completeChat` is called
+- [x] 3.1 Add `plan-suggest.ts`: recurring merchants and income patterns over the last three full months, each with the rows it came from. Verify with tests for a three-month subscription, a one-off, a bill that varies within 20%, and too little history
+- [x] 3.2 Keep dismissed merchants out of later suggestions, list `card` accounts with no payment item, and list cards that are not synced from card payments on the cash account that arrive on no synced card. Verify with tests for all three
+- [x] 3.3 Confirm no ledger row or merchant list from this path reaches the model. Verify with a test that fails if `completeChat` is called
 
 ## 4. Marking items paid
 
-- [ ] 4.1 Add `plan-match.ts`: match transactions to items by merchant and window, one transaction per item, earliest first; sum payments per card per month. Verify with tests for each scenario under "Items are marked paid by matching transactions"
-- [ ] 4.2 Run matching after each sync and each upload, and never overwrite a manual `paid` or `skipped`. Verify with a test that a manual status survives a sync
-- [ ] 4.3 Mark a card that is not synced paid from the cash side, never counting a row that also arrives on a synced card, and switch an item to the card side when the owner points it at a newly synced account. Verify with tests for the scenarios "A payment to a card that is not synced" and "A card is linked later"
+- [x] 4.1 Add `plan-match.ts`: match transactions to items by merchant and window, one transaction per item, earliest first; sum payments per card per month. Verify with tests for each scenario under "Items are marked paid by matching transactions"
+- [x] 4.2 Run matching after each sync and each upload, and never overwrite a manual `paid` or `skipped`. Verify with a test that a manual status survives a sync
+- [x] 4.3 Mark a card that is not synced paid from the cash side, never counting a row that also arrives on a synced card, and switch an item to the card side when the owner points it at a newly synced account. Verify with tests for the scenarios "A payment to a card that is not synced" and "A card is linked later"
 
 ## 5. The alert's arithmetic
 
-- [ ] 5.1 Add `alert.ts` with `buildAlert(inputs, today)` as a pure function returning the text, the private-mode text and the figures behind them. Verify with tests for every scenario under "Cash spoken for", "The horizon is the next payday" and "Card movement this month", using the exact figures in the spec
-- [ ] 5.2 Add the cannot-be-trusted cases: stale sync, failed connection, missing balance, no plan, a card with no payment. Verify with tests for each scenario under "The alert says when it cannot be trusted"
-- [ ] 5.3 Show the owner three sample alerts built from invented figures (covered, short, stale) and agree the wording before delivery is built. Verify by the owner's reply
-- [ ] 5.4 Limit the charged and paid totals to synced cards, name each card left out, and leave the line out when no card is synced. Verify with tests for the scenarios "A card that is not synced" and "No card is synced"
+- [x] 5.1 Add `alert.ts` with `buildAlert(inputs, today)` as a pure function returning the text, the private-mode text and the figures behind them. Verify with tests for every scenario under "Cash spoken for", "The horizon is the next payday" and "Card movement this month", using the exact figures in the spec
+- [x] 5.2 Add the cannot-be-trusted cases: stale sync, failed connection, missing balance, no plan, a card with no payment. Verify with tests for each scenario under "The alert says when it cannot be trusted"
+- [x] 5.3 Show the owner three sample alerts built from invented figures (covered, short, stale) and agree the wording before delivery is built. Verify by the owner's reply
+- [x] 5.4 Limit the charged and paid totals to synced cards, name each card left out, and leave the line out when no card is synced. Verify with tests for the scenarios "A card that is not synced" and "No card is synced"
 
 ## 6. Delivery and timing
 

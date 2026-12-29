@@ -177,3 +177,32 @@ export function checkPlanItem(
   }
   return { ok: true, fields: { name, kind, amountCents, schedule, match: givenMatch, accountId: null } };
 }
+
+// A ledger row as the plan reads it. server.ts builds these from stored rows,
+// so the plan's own rules need no column or sign handling.
+export type PlanTx = {
+  // The ledger row's id.
+  id: number;
+  // YYYY-MM-DD, or "" when the row has no readable date.
+  date: string;
+  // The cleaned merchant name, as reports show it.
+  merchant: string;
+  // The row's text, upper-cased.
+  narrative: string;
+  // A category, or "unknown".
+  category: string;
+  // Money leaving the account is positive: a purchase, a bill, a payment sent.
+  // Money arriving is negative: pay, a refund, a payment received on a card.
+  outCents: number;
+  // The synced account the row is on, or null for an uploaded row.
+  accountId: string | null;
+};
+
+// True when a row carries an item's match rule: the cleaned merchant is the
+// rule, or the row's text contains it.
+export function rowMatches(tx: PlanTx, match: string): boolean {
+  const rule = match.trim().toUpperCase();
+  if (!rule) return false;
+  if (tx.merchant.trim().toUpperCase() === rule) return true;
+  return rule.length >= 3 && tx.narrative.includes(rule);
+}

@@ -537,3 +537,19 @@ test("clearing the ledger keeps the plan and what each month recorded", async ()
     close();
   });
 });
+
+test("a dismissed suggestion is remembered across a restart", async () => {
+  await withFile(async (file) => {
+    const first = await openNodeLedger(file);
+    first.store.dismissPlanMerchant("subscription", " Netflix ");
+    first.store.dismissPlanMerchant("subscription", "Netflix");
+    first.store.dismissPlanMerchant("income", "Bonus");
+    first.close();
+    const second = await openNodeLedger(file);
+    assert.deepEqual(second.store.dismissedPlanMerchants(), [
+      { kind: "income", merchant: "Bonus" },
+      { kind: "subscription", merchant: "Netflix" },
+    ]);
+    second.close();
+  });
+});
