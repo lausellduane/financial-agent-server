@@ -15,8 +15,8 @@
 
 ## 3. The SimpleFIN module
 
-- [ ] 3.1 Add `simplefin.ts`: claim a setup token, and fetch accounts for a window, reading `errlist` and the older `errors`. Fake `fetch` in tests. Verify tests for a normal reply, `con.auth`, `act.missingdata`, 402 and 403
-- [ ] 3.2 Build requests from the Access URL's parts so the URL itself is never logged or thrown. Verify with a test that a failed request's error and log text contain no part of the credential
+- [x] 3.1 Add `simplefin.ts`: claim a setup token, and fetch accounts for a window, reading `errlist` and the older `errors`. Fake `fetch` in tests. Verify tests for a normal reply, `con.auth`, `act.missingdata`, 402 and 403
+- [x] 3.2 Build requests from the Access URL's parts so the URL itself is never logged or thrown. Verify with a test that a failed request's error and log text contain no part of the credential
 - [ ] 3.3 Turn a SimpleFIN transaction into a ledger row (`Date`, `Description`, `Amount`, `Account`) under the account's saved layout, skipping pending ones. Verify with a test that the row reads the same through `toViews` as an equivalent CSV row
 
 ## 4. Running a sync

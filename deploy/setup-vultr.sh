@@ -107,6 +107,14 @@ ENV
 else
   note "Kept $envfile as it is."
 fi
+if ! grep -q '^SIMPLEFIN_ACCESS_URL=' "$envfile"; then
+  cat >> "$envfile" <<ENV
+
+# SimpleFIN, for fetching accounts from the banks. Do not type this in by hand:
+# run  $NAME-simplefin-claim  with a setup token, and it fills this in.
+SIMPLEFIN_ACCESS_URL=
+ENV
+fi
 chown root:root "$envfile"
 chmod 600 "$envfile"
 
@@ -312,6 +320,63 @@ DEPLOY
 chmod 755 "/usr/local/bin/$NAME-deploy"
 note "$NAME-deploy"
 
+say "The SimpleFIN commands"
+cat > "/usr/local/bin/$NAME-simplefin-claim" <<CLAIM
+#!/usr/bin/env bash
+# Written by financial-agent-server's deploy/setup-vultr.sh.
+# Trades a SimpleFIN setup token for the access the server fetches with, and
+# saves it in $envfile. Neither is shown on the screen. Run as root.
+set -euo pipefail
+[[ \$EUID -eq 0 ]] || { echo "Run this as root." >&2; exit 1; }
+if grep -Eq '^SIMPLEFIN_ACCESS_URL=.+' "$envfile"; then
+  echo "A SimpleFIN access is already saved. A new claim replaces it."
+  read -r -p "Replace it? Type yes to go on: " answer
+  [[ "\$answer" == "yes" ]] || { echo "Left as it was."; exit 0; }
+fi
+read -r -s -p "Paste the SimpleFIN setup token and press Enter (it will not show): " token
+echo
+[[ -n "\$token" ]] || { echo "No token was given." >&2; exit 1; }
+# A token can be claimed once. If this step fails, the message says why.
+access="\$(cd "$code" && printf '%s' "\$token" | sudo -u "$RUN_AS" -H node --import tsx scripts/simplefin-claim.ts)"
+unset token
+# Only a plain https address goes into the settings file: no spaces, quotes
+# or backslashes, which the service would misread.
+plain='^https://[A-Za-z0-9._~%:@/+=!*,;()&\$-]+\$'
+if [[ ! "\$access" =~ \$plain ]]; then
+  unset access
+  echo "SimpleFIN returned something this command cannot save, so nothing was saved." >&2
+  echo "The token is now used up. Make a new setup token at SimpleFIN and tell Claude what happened." >&2
+  exit 1
+fi
+tmp="\$(mktemp)"
+chmod 600 "\$tmp"
+grep -v '^SIMPLEFIN_ACCESS_URL=' "$envfile" > "\$tmp" || true
+printf 'SIMPLEFIN_ACCESS_URL=%s\\n' "\$access" >> "\$tmp"
+unset access
+install -m 600 -o root -g root "\$tmp" "$envfile"
+rm -f "\$tmp"
+systemctl restart "$NAME"
+echo "Claimed and saved. To see what the banks return: $NAME-simplefin-check"
+CLAIM
+chmod 755 "/usr/local/bin/$NAME-simplefin-claim"
+cat > "/usr/local/bin/$NAME-simplefin-check" <<CHECK
+#!/usr/bin/env bash
+# Written by financial-agent-server's deploy/setup-vultr.sh.
+# Shows what SimpleFIN returns for the linked accounts, with no amounts.
+#   $NAME-simplefin-check              the last 30 days
+#   $NAME-simplefin-check --balances   accounts and balances only
+#   $NAME-simplefin-check --history    also how far back each account goes
+# Each run uses a few of SimpleFIN's 24 requests a day. Run as root.
+set -euo pipefail
+[[ \$EUID -eq 0 ]] || { echo "Run this as root." >&2; exit 1; }
+access="\$(sed -n 's/^SIMPLEFIN_ACCESS_URL=//p' "$envfile" | head -1)"
+[[ -n "\$access" ]] || { echo "No SimpleFIN access is saved yet. Run: $NAME-simplefin-claim" >&2; exit 1; }
+cd "$code"
+printf '%s' "\$access" | sudo -u "$RUN_AS" -H node --import tsx scripts/simplefin-check.ts "\$@"
+CHECK
+chmod 755 "/usr/local/bin/$NAME-simplefin-check"
+note "$NAME-simplefin-claim and $NAME-simplefin-check"
+
 say "Done"
 note "The app:       https://$DOMAIN"
 note "Settings:      $envfile   (then: systemctl restart $NAME)"
@@ -320,6 +385,9 @@ if grep -Eq '^ACCESS_TEAM_DOMAIN=.+' "$envfile" && grep -Eq '^ACCESS_AUD=.+' "$e
   note "Access is filled in. A request needs a valid Access sign-in."
 else
   note "Access is NOT filled in yet, so the API refuses everything. deploy/README.md, step 4."
+fi
+if grep -Eq '^SIMPLEFIN_ACCESS_URL=.+' "$envfile"; then :; else
+  note "SimpleFIN is not connected yet. When you have a setup token: $NAME-simplefin-claim"
 fi
 if grep -Eq '^WORKERS_AI_API_TOKEN=.+' "$envfile"; then :; else
   note "The model token is not filled in yet. Uploads still work; rows the rules cannot read stay uncategorized."
