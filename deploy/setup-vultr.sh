@@ -422,7 +422,7 @@ if [[ -n "$ntfy_domain" ]]; then
       > /etc/apt/sources.list.d/ntfy.list
     apt-get update -qq
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ntfy >/dev/null
-    note "Installed ntfy $(ntfy --version 2>/dev/null | head -1 | awk '{print $2}')."
+    note "Installed ntfy $(ntfy --version 2>/dev/null | head -1 | awk '{print $NF}')."
   fi
   if ! systemctl is-active --quiet ntfy; then
     busy="$(ss -ltnH "sport = :$ntfy_port" 2>/dev/null || true)"

@@ -44,13 +44,13 @@
 ## 8. ntfy on the server
 
 - [x] 8.1 Check ntfy's current documentation for installing on Ubuntu, `auth-default-access`, users and tokens, `behind-proxy`, and instant delivery to the Android app from a server of your own, and note any difference from design.md decision 8 in the PR. Verify by links to the pages read
-- [ ] 8.2 Add an ntfy step to `deploy/setup-vultr.sh`: install from ntfy's own package source, bind to `127.0.0.1`, deny-all, a read user for the phone, a publish-only token for the finance service written to `/etc/finance.env`, a memory cap, and a Caddy block for the hostname. Verify with `shellcheck`, `caddy validate` and `systemd-analyze verify` on the generated files
-- [ ] 8.3 Have the step refuse to finish if an unauthenticated request can read the topic. Verify by the step's own check when run on the server
+- [x] 8.2 Add an ntfy step to `deploy/setup-vultr.sh`: install from ntfy's own package source, bind to `127.0.0.1`, deny-all, a read user for the phone, a publish-only token for the finance service written to `/etc/finance.env`, a memory cap, and a Caddy block for the hostname. Verify with `shellcheck`, `caddy validate` and `systemd-analyze verify` on the generated files
+- [x] 8.3 Have the step refuse to finish if an unauthenticated request can read the topic. Verify by the step's own check when run on the server
 - [ ] 8.4 Add the ntfy and Android phone steps to `deploy/README.md`, including turning battery optimization off for the ntfy app. Verify by following them with the owner
 
 ## 9. End to end
 
-- [ ] 9.1 On the server with the owner: add the DNS record for `ntfy.capcourt.app`, run the ntfy step, sign in on the phone, and send a test. Verify the test arrives
+- [x] 9.1 On the server with the owner: add the DNS record for `ntfy.capcourt.app`, run the ntfy step, sign in on the phone, and send a test. Verify the test arrives
 - [ ] 9.2 With the owner: review suggestions, confirm the plan, set each card's payment. Verify the preview's cash and due items against the bank's site and the owner's own list
 - [ ] 9.3 Leave the daily alert on for three mornings. Verify with the owner that one alert arrived each day at the set time and that its numbers matched the preview
 
