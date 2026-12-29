@@ -1016,7 +1016,7 @@ describe("ledger migration", () => {
         .toArray()
         .map((row) => row.name);
       expect(names).toEqual(expect.arrayContaining(LEDGER_MIGRATIONS));
-      expect(LEDGER_MIGRATION).toBe("004_accounts_and_sync");
+      expect(LEDGER_MIGRATION).toBe("005_plan_and_alerts");
       state.storage.sql.exec("DROP TABLE transactions");
       state.storage.sql.exec(
         "CREATE TABLE transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, payload TEXT NOT NULL)",

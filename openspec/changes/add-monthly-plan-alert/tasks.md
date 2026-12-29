@@ -2,13 +2,13 @@
 
 ## 1. Ledger: plan and alert records
 
-- [ ] 1.1 Add migration `005_plan_and_alerts` in `ledger-store.ts`: `plan_items`, `plan_status`, `plan_dismissed`, `alerts_sent` and `alert_settings`. Verify with a `node-ledger.test.ts` case that an existing ledger migrates with its rows unchanged, and that `npm test` stays green for the Workers tests
-- [ ] 1.2 Add `LedgerStore` methods to create, edit, remove and list plan items, and to read and write a month's status. Verify with tests that editing or removing an item leaves earlier months' status as recorded
+- [x] 1.1 Add migration `005_plan_and_alerts` in `ledger-store.ts`: `plan_items`, `plan_status`, `plan_dismissed`, `alerts_sent` and `alert_settings`. Verify with a `node-ledger.test.ts` case that an existing ledger migrates with its rows unchanged, and that `npm test` stays green for the Workers tests
+- [x] 1.2 Add `LedgerStore` methods to create, edit, remove and list plan items, and to read and write a month's status. Verify with tests that editing or removing an item leaves earlier months' status as recorded
 
 ## 2. Schedules and plan items
 
-- [ ] 2.1 Add `plan-schedule.ts`: the next date and this month's dates for `monthly` (one or two days, clamped to the month's end) and `biweekly` schedules, in a given time zone. Verify with tests for each scenario under "Paydays can repeat within a month", plus February and a daylight-saving change
-- [ ] 2.2 Validate plan items: a `card-payment` needs either an existing `card` account or a name and match rule for a card that is not synced, and is the only one for its card. Verify with tests for both refusals and for adding a card that is not synced
+- [x] 2.1 Add `plan-schedule.ts`: the next date and this month's dates for `monthly` (one or two days, clamped to the month's end) and `biweekly` schedules, in a given time zone. Verify with tests for each scenario under "Paydays can repeat within a month", plus February and a daylight-saving change
+- [x] 2.2 Validate plan items: a `card-payment` needs either an existing `card` account or a name and match rule for a card that is not synced, and is the only one for its card. Verify with tests for both refusals and for adding a card that is not synced
 
 ## 3. Suggestions
 
