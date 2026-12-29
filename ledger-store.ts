@@ -640,6 +640,40 @@ export class LedgerStore {
     });
   }
 
+  // Which upload each uploaded row came in. Synced rows are left out.
+  uploadedRowUploads(): Map<number, number> {
+    const rows = this.sql.all<{ id: number; upload_id: number }>(
+      "SELECT id, upload_id FROM transactions WHERE source_id IS NULL AND upload_id IS NOT NULL ORDER BY id",
+    );
+    return new Map(rows.map((row) => [Number(row.id), Number(row.upload_id)]));
+  }
+
+  // Deletes uploaded rows by id, all or nothing. A synced row is never
+  // deleted here: the next sync would only bring it back. The version bumps,
+  // as on any change to the rows, and a plan month that pointed at a deleted
+  // row loses the link, not what it recorded.
+  removeUploadedRows(ids: number[]): { removed: number; version: number } {
+    return this.sql.transaction(() => {
+      let removed = 0;
+      for (const id of ids) {
+        const found = this.sql.all<{ id: number }>(
+          "SELECT id FROM transactions WHERE id = ? AND source_id IS NULL",
+          id,
+        );
+        if (!found.length) continue;
+        this.sql.all("UPDATE plan_status SET transaction_id = NULL WHERE transaction_id = ?", id);
+        this.sql.all("DELETE FROM transactions WHERE id = ?", id);
+        removed += 1;
+      }
+      let version = this.version();
+      if (removed) {
+        version += 1;
+        this.putMeta("statement_version", String(version));
+      }
+      return { removed, version };
+    });
+  }
+
   summary(): ReportSummary {
     return this.sql.transaction(() => {
       const count = this.count();

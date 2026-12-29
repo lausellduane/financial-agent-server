@@ -132,9 +132,28 @@ Starts a sync now. No body.
 | `429 {"error":"Today's sync allowance is used up.","nextAllowedAt":"..."}` | The daily budget of requests is spent |
 | `503 {"error":"Sync is not set up on this server."}` | No SimpleFIN access is saved |
 
-## `POST /api/upload`: the overlap warning
+## Uploads and synced accounts
 
-An upload is unchanged, with one addition. When rows it added are dated on or after the earliest synced day of any account, the reply also has:
+A transaction is counted once, whichever way it arrived first.
+
+A bank's export and the sync describe one charge in different words, so wording cannot pair them. Day and amount can, but two banks can show the same amount on the same day, so one match proves nothing. The rule (`upload-repeats.ts`):
+
+- An uploaded file is read as a statement of a synced account when at least 3 of its rows pair with that account's rows, and those pairs are at least half of the file's rows inside the account's synced dates.
+- Two rows pair when the amount and its direction are the same and the dates are at most 3 days apart. Each synced row pairs with one uploaded row, so two equal charges need two synced rows.
+- The paired uploaded rows are deleted. The synced copies stay: they carry the account and the bank's own id. Rows only the file has stay too.
+- A file from a bank that is not synced does not reach the threshold, and keeps every row.
+
+This runs after each sync and after each upload that stored something. A statement that straddles the start of the synced dates with fewer than 3 rows inside them is left alone, and those rows stay doubled.
+
+### `POST /api/upload`
+
+When rows were removed this way, the reply says so, and `added`, `duplicates` and `total` count what is left:
+
+```json
+{ "added": 1, "duplicates": 4, "total": 5, "repeatsRemoved": 4 }
+```
+
+When rows the upload kept are dated on or after the earliest synced day of any account, the reply also has:
 
 ```json
 {
@@ -143,4 +162,4 @@ An upload is unchanged, with one addition. When rows it added are dated on or af
 }
 ```
 
-The upload still goes through. A bank's export and the sync describe one charge in different words, so the two cannot be matched; the count is there so the owner can decide. Neither field is present when nothing overlaps, when nothing is synced, or when the upload added no rows.
+The upload still goes through; the count is there so the owner can decide. Neither field is present when nothing kept overlaps, when nothing is synced, or when the upload added no rows.

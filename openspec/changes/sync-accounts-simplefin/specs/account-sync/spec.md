@@ -159,11 +159,19 @@ The aggregator credential SHALL be held only in the server's own settings. It SH
 - **THEN** the log line holds no part of the credential, including the address it is embedded in
 
 ### Requirement: Uploads still work beside sync
-CSV upload SHALL keep working as it does today. When an uploaded file has rows dated inside a period already synced, the upload SHALL succeed and SHALL warn that those rows may repeat synced transactions.
+CSV upload SHALL keep working as it does today. When an uploaded file is plainly a statement of a synced account, because most of its rows inside that account's synced dates pair with the account's rows by amount and day, the paired uploaded rows SHALL be removed so each transaction is counted once, whether the upload or the sync came first. When rows the upload kept are dated inside a period already synced, the upload SHALL succeed and SHALL warn that those rows may repeat synced transactions.
 
 #### Scenario: History from before the first sync
 - **WHEN** the owner uploads a statement whose rows are all earlier than any synced date
 - **THEN** the rows are added with no warning
+
+#### Scenario: A statement of a synced account
+- **WHEN** the owner uploads a statement whose rows mostly pair with a synced account's rows, or a sync brings rows that pair with a statement uploaded before
+- **THEN** the paired uploaded rows are removed, the synced rows stay, and rows only the statement has stay
+
+#### Scenario: A statement from a bank that is not synced
+- **WHEN** an uploaded statement shares only a few amounts and days with a synced account
+- **THEN** none of its rows are removed
 
 #### Scenario: A statement that overlaps synced dates
 - **WHEN** the owner uploads a statement with rows dated after an account's earliest synced date
