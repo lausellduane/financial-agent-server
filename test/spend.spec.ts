@@ -1016,7 +1016,7 @@ describe("ledger migration", () => {
         .toArray()
         .map((row) => row.name);
       expect(names).toEqual(expect.arrayContaining(LEDGER_MIGRATIONS));
-      expect(LEDGER_MIGRATION).toBe("003_upload_layout_header_key");
+      expect(LEDGER_MIGRATION).toBe("004_accounts_and_sync");
       state.storage.sql.exec("DROP TABLE transactions");
       state.storage.sql.exec(
         "CREATE TABLE transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, payload TEXT NOT NULL)",
@@ -2940,7 +2940,7 @@ describe("RETURN netting", () => {
       "credit-cards",
     );
     expect(categorizeNarrative("RETURN CHIPOTLE", 1000, false)).toBe("dining");
-    expect(CATEGORY_RULES_VERSION).toBe("17");
+    expect(CATEGORY_RULES_VERSION).toBe("18");
   });
 
   it("keeps sign-aware RETURN handling ahead of brand aliases", () => {

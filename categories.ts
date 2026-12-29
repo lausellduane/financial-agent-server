@@ -26,7 +26,7 @@ export const CATEGORIES = [
 export type Category = (typeof CATEGORIES)[number];
 
 // Bump this when merchant rules change so a stored ledger is rechecked once.
-export const CATEGORY_RULES_VERSION = "17";
+export const CATEGORY_RULES_VERSION = "18";
 
 // "money-in" holds deposits that are neither income nor a refund: a generic
 // direct deposit, an ACH credit, a tax refund, Social Security, a check
@@ -636,6 +636,25 @@ export function isSecurityTrade(text: string): boolean {
   return /^\s*(YOU\s+(BOUGHT|SOLD)|REINVESTMENT)\s+\S/.test(text.toUpperCase());
 }
 
+// A sweep inside a brokerage account: "PURCHASE INTO CORE ACCOUNT ..." moves
+// uninvested cash into the account's core position, and "REDEMPTION FROM CORE
+// ACCOUNT ..." moves it back. The money never leaves the account, so neither
+// is spending, income or a deposit. Bank feeds show these rows; the CSV
+// exports do not. Interest earned on the swept cash is still income.
+export function isCoreSweep(text: string): boolean {
+  return /^\s*(PURCHASE\s+INTO|REDEMPTION\s+FROM)\s+CORE\s+ACCOUNT\b/.test(text.toUpperCase());
+}
+
+// Interest and fees a card issuer adds to the balance. They are spending, and
+// no merchant's, so a rule files them under other and the model never guesses.
+export function isCardFinanceCharge(text: string): boolean {
+  const upper = text.toUpperCase();
+  return (
+    /^\s*INTEREST\s+CHARGED?\b/.test(upper) ||
+    /^\s*(LATE|ANNUAL(\s+MEMBERSHIP)?|RETURNED\s+PAYMENT|OVER\s*LIMIT)\s+FEE\b/.test(upper)
+  );
+}
+
 function isFeeRebate(text: string): boolean {
   return /\bFEE\s+REBATE\b/.test(text);
 }
@@ -679,7 +698,7 @@ function isNonIncomeMovement(text: string): boolean {
   if (isStudentLoan(text) || isCollegeSavings(text) || isFeeRebate(text)) {
     return true;
   }
-  if (isSecurityTrade(text)) return true;
+  if (isSecurityTrade(text) || isCoreSweep(text)) return true;
   return matchesRule(merchantText(text), TRANSFER_RULE);
 }
 
@@ -833,6 +852,7 @@ export function categorizeNarrative(
   // A mortgage payment to a bank is still a mortgage. The institution check
   // would otherwise call every outflow a transfer.
   if (isMortgagePayment(text)) return "housing/mortgage";
+  if (isCardFinanceCharge(text)) return "other";
   // Before the card and bank rules: an auto lender's name often contains a
   // bank's ("CHASE AUTO FINANCE"), and the payment is spending either way.
   if (isCarPayment(text)) return "car-payment";

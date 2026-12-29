@@ -17,6 +17,8 @@ export type LedgerRecord = {
   category: string | null;
   // How this row's upload was read. Null only if it could not be parsed.
   layout: UploadLayout | null;
+  // The synced account the row came from. Null for an uploaded row.
+  accountId: string | null;
 };
 
 export type DateRange = {
@@ -55,21 +57,98 @@ export type AppendResult =
 
 export type ClearResult = { removed: number; version: number };
 
+export type AccountRole = "cash" | "card" | "ignored";
+
+// An account the aggregator reported. Nothing of it is stored until it has
+// the role cash or card.
+export type AccountRecord = {
+  id: string;
+  institution: string;
+  name: string;
+  currency: string;
+  role: AccountRole | null;
+  // Card: the bank reports money owed as a negative balance.
+  owedIsNegative: boolean;
+  // Cash: spendable cash is the available balance, not the balance. True for
+  // an account that also holds securities.
+  cashIsAvailable: boolean;
+  // YYYY-MM-DD of the oldest synced row, or null before the first fetch.
+  earliestSynced: string | null;
+  hasTransactions: boolean;
+  // The latest reading. For a card, `amountCents` is what is owed, positive.
+  // For a cash account it is the spendable cash.
+  balance: { amountCents: number; balanceDate: string; fetchedAt: string } | null;
+};
+
+export type SeenAccount = { id: string; institution: string; name: string; currency: string };
+
+export type SyncedRow = {
+  // The bank's own id for the transaction, unique within its account.
+  sourceId: string;
+  payload: TxRow;
+  category: string;
+  key: string;
+};
+
+// A balance as the bank reported it, in cents.
+export type BalanceReading = {
+  balanceCents: number;
+  availableCents: number | null;
+  // ISO time the bank reported it for.
+  balanceDate: string;
+};
+
+export type SyncedAppendResult =
+  | { ok: true; added: number; duplicates: number; total: number; version: number }
+  | { ok: false; reason: "unknown-account" | "no-role" | "limit"; total: number };
+
+export type SyncProblem = {
+  code: string;
+  message: string;
+  institution: string | null;
+  account: string | null;
+};
+
+export type SyncRun = {
+  startedAt: string;
+  finishedAt: string;
+  // ok: everything asked for was stored. partial: some accounts were skipped.
+  // failed: nothing was stored.
+  outcome: "ok" | "partial" | "failed";
+  added: number;
+  problems: SyncProblem[];
+  manual: boolean;
+};
+
+// Every synced row is stored with these columns and a signed amount, so the
+// rules, reports and questions read it exactly as they read an uploaded row.
+export const SYNCED_LAYOUT: UploadLayout = {
+  fields: { date: "Date", description: "Description", amount: "Amount" },
+  signed: true,
+};
+
 // Rows saved before categories existed have a NULL category. "unknown" means
 // a later attempt still owes the model a category. Neither is "other".
 // 002 adds the dedupe key so a second upload appends instead of replacing.
 // 003 saves each upload's columns and sign, and rewrites keys with the
 // header-only text column.
+// 004 adds synced accounts, their balances, sync runs, and which account a
+// row came from.
 export const LEDGER_MIGRATIONS = [
   "001_category_and_query_intent",
   "002_append_dedupe_key",
   "003_upload_layout_header_key",
+  "004_accounts_and_sync",
 ];
 export const LEDGER_MIGRATION: string = LEDGER_MIGRATIONS[LEDGER_MIGRATIONS.length - 1] ?? "";
 
 // Rows are inserted in small batches: each row binds 4 parameters.
 const INSERT_BATCH = 25;
 const ALLOWED = new Set<string>([...CATEGORIES, "unknown"]);
+
+function isRole(value: string | null): value is AccountRole {
+  return value === "cash" || value === "card" || value === "ignored";
+}
 
 function storedCategory(value: string): string {
   return ALLOWED.has(value) ? value : "unknown";
@@ -106,9 +185,59 @@ export function applyLedgerMigrations(sql: Sql): void {
   if (!columns.some((column) => column.name === "upload_id")) {
     sql.all("ALTER TABLE transactions ADD COLUMN upload_id INTEGER");
   }
+  if (!columns.some((column) => column.name === "account_id")) {
+    sql.all("ALTER TABLE transactions ADD COLUMN account_id TEXT");
+  }
+  if (!columns.some((column) => column.name === "source_id")) {
+    sql.all("ALTER TABLE transactions ADD COLUMN source_id TEXT");
+  }
   sql.all(
     "CREATE INDEX IF NOT EXISTS transactions_dedupe_key ON transactions (dedupe_key)",
   );
+  // A bank's transaction is stored once per account. Uploaded rows have no
+  // source id and are outside this index.
+  sql.all(`
+    CREATE UNIQUE INDEX IF NOT EXISTS transactions_source
+      ON transactions (account_id, source_id) WHERE source_id IS NOT NULL
+  `);
+  sql.all(`
+    CREATE TABLE IF NOT EXISTS accounts (
+      id TEXT PRIMARY KEY,
+      institution TEXT NOT NULL,
+      name TEXT NOT NULL,
+      currency TEXT NOT NULL DEFAULT '',
+      role TEXT,
+      owed_is_negative INTEGER NOT NULL DEFAULT 1,
+      cash_is_available INTEGER NOT NULL DEFAULT 1,
+      upload_id INTEGER,
+      earliest_synced TEXT,
+      first_seen TEXT NOT NULL,
+      last_seen TEXT NOT NULL
+    )
+  `);
+  sql.all(`
+    CREATE TABLE IF NOT EXISTS balances (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      account_id TEXT NOT NULL,
+      balance_cents INTEGER NOT NULL,
+      available_cents INTEGER,
+      amount_cents INTEGER NOT NULL,
+      balance_date TEXT NOT NULL,
+      fetched_at TEXT NOT NULL
+    )
+  `);
+  sql.all("CREATE INDEX IF NOT EXISTS balances_account ON balances (account_id, id)");
+  sql.all(`
+    CREATE TABLE IF NOT EXISTS sync_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      started_at TEXT NOT NULL,
+      finished_at TEXT NOT NULL,
+      outcome TEXT NOT NULL,
+      added INTEGER NOT NULL DEFAULT 0,
+      problems TEXT NOT NULL DEFAULT '[]',
+      manual INTEGER NOT NULL DEFAULT 0
+    )
+  `);
   sql.all(`
     CREATE TABLE IF NOT EXISTS uploads (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -338,26 +467,7 @@ export class LedgerStore {
           ...bindings,
         );
       }
-      const text = (key: string) => this.readMeta(key) || null;
-      const hadRows = before > 0;
-      const startDate = hadRows ? earlier(text("start_date"), range.startDate) : range.startDate;
-      const endDate = hadRows ? later(text("end_date"), range.endDate) : range.endDate;
-      this.putMeta("statement_version", String(version));
-      this.putMeta("intent", "");
-      this.putMeta("intent_version", "");
-      this.putMeta("uploaded_at", uploadedAt);
-      this.putMeta("start_date", startDate ?? "");
-      this.putMeta("end_date", endDate ?? "");
-      // Older rows keep their stamp. If it is stale, the next query re-rules
-      // the whole ledger, new rows included.
-      if (!hadRows) {
-        if (rulesVersion) this.putMeta("category_rules_version", rulesVersion);
-        else {
-          this.sql.all(
-            "DELETE FROM ledger_meta WHERE key = 'category_rules_version'",
-          );
-        }
-      }
+      this.noteRowsAdded(before, version, range, rulesVersion, uploadedAt);
       return {
         ok: true,
         added: fresh.length,
@@ -366,6 +476,35 @@ export class LedgerStore {
         version,
       };
     });
+  }
+
+  // What changes whenever rows are added: the statement version, the saved
+  // question, the date range, and the rules stamp of a ledger that was empty.
+  private noteRowsAdded(
+    before: number,
+    version: number,
+    range: DateRange,
+    rulesVersion: string | null,
+    at: string,
+  ): void {
+    const text = (key: string) => this.readMeta(key) || null;
+    const hadRows = before > 0;
+    const startDate = hadRows ? earlier(text("start_date"), range.startDate) : range.startDate;
+    const endDate = hadRows ? later(text("end_date"), range.endDate) : range.endDate;
+    this.putMeta("statement_version", String(version));
+    this.putMeta("intent", "");
+    this.putMeta("intent_version", "");
+    this.putMeta("uploaded_at", at);
+    this.putMeta("start_date", startDate ?? "");
+    this.putMeta("end_date", endDate ?? "");
+    // Older rows keep their stamp. If it is stale, the next query re-rules
+    // the whole ledger, new rows included.
+    if (!hadRows) {
+      if (rulesVersion) this.putMeta("category_rules_version", rulesVersion);
+      else {
+        this.sql.all("DELETE FROM ledger_meta WHERE key = 'category_rules_version'");
+      }
+    }
   }
 
   // Deletes every stored row and upload for this identity. The version bumps
@@ -377,6 +516,10 @@ export class LedgerStore {
       const version = this.version() + 1;
       this.sql.all("DELETE FROM transactions");
       this.sql.all("DELETE FROM uploads");
+      // Synced accounts keep their roles, and start over: the next sync
+      // fetches their history again.
+      this.sql.all("DELETE FROM balances");
+      this.sql.all("UPDATE accounts SET upload_id = NULL, earliest_synced = NULL");
       this.sql.all(
         "DELETE FROM ledger_meta WHERE key IN ('intent', 'intent_version', 'uploaded_at', 'start_date', 'end_date', 'category_rules_version')",
       );
@@ -419,8 +562,14 @@ export class LedgerStore {
     return this.sql.transaction(() => {
       const version = this.version();
       const stored = this.sql
-        .all<{ id: number; payload: string; category: string | null; layout: string | null }>(
-          `SELECT t.id, t.payload, t.category, u.layout
+        .all<{
+          id: number;
+          payload: string;
+          category: string | null;
+          layout: string | null;
+          account_id: string | null;
+        }>(
+          `SELECT t.id, t.payload, t.category, u.layout, t.account_id
              FROM transactions t LEFT JOIN uploads u ON u.id = t.upload_id
             ORDER BY t.id`,
         );
@@ -432,6 +581,7 @@ export class LedgerStore {
           payload: JSON.parse(row.payload) as TxRow,
           category: row.category ? row.category : null,
           layout: parseLayout(row.layout),
+          accountId: row.account_id ?? null,
         })),
       };
     });
@@ -487,6 +637,288 @@ export class LedgerStore {
         return { intent: null, version };
       }
       return { intent, version };
+    });
+  }
+
+  // ---- Synced accounts ----
+
+  private accountRow(id: string):
+    | {
+        role: string | null;
+        owed_is_negative: number;
+        cash_is_available: number;
+        upload_id: number | null;
+        earliest_synced: string | null;
+      }
+    | undefined {
+    return this.sql.all<{
+      role: string | null;
+      owed_is_negative: number;
+      cash_is_available: number;
+      upload_id: number | null;
+      earliest_synced: string | null;
+    }>(
+      "SELECT role, owed_is_negative, cash_is_available, upload_id, earliest_synced FROM accounts WHERE id = ?",
+      id,
+    )[0];
+  }
+
+  // Records the accounts a sync reported. A new one gets no role, so nothing
+  // of it is stored until the owner gives it one.
+  noteAccounts(seen: SeenAccount[], at: string = new Date().toISOString()): void {
+    this.sql.transaction(() => {
+      for (const account of seen) {
+        this.sql.all(
+          `INSERT INTO accounts (id, institution, name, currency, first_seen, last_seen)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             institution = excluded.institution,
+             name = excluded.name,
+             currency = excluded.currency,
+             last_seen = excluded.last_seen`,
+          account.id,
+          account.institution,
+          account.name,
+          account.currency,
+          at,
+          at,
+        );
+      }
+    });
+  }
+
+  listAccounts(): AccountRecord[] {
+    return this.sql.transaction(() => {
+      const rows = this.sql.all<{
+        id: string;
+        institution: string;
+        name: string;
+        currency: string;
+        role: string | null;
+        owed_is_negative: number;
+        cash_is_available: number;
+        earliest_synced: string | null;
+        stored: number;
+        amount_cents: number | null;
+        balance_date: string | null;
+        fetched_at: string | null;
+      }>(
+        `SELECT a.id, a.institution, a.name, a.currency, a.role, a.owed_is_negative,
+                a.cash_is_available, a.earliest_synced,
+                (SELECT COUNT(*) FROM transactions t WHERE t.account_id = a.id) AS stored,
+                b.amount_cents, b.balance_date, b.fetched_at
+           FROM accounts a
+           LEFT JOIN balances b
+             ON b.id = (SELECT MAX(id) FROM balances WHERE account_id = a.id)
+          ORDER BY a.institution, a.name, a.id`,
+      );
+      return rows.map((row) => ({
+        id: row.id,
+        institution: row.institution,
+        name: row.name,
+        currency: row.currency,
+        role: isRole(row.role) ? row.role : null,
+        owedIsNegative: row.owed_is_negative !== 0,
+        cashIsAvailable: row.cash_is_available !== 0,
+        earliestSynced: row.earliest_synced || null,
+        hasTransactions: Number(row.stored) > 0,
+        balance:
+          row.amount_cents === null || !row.balance_date || !row.fetched_at
+            ? null
+            : {
+                amountCents: Number(row.amount_cents),
+                balanceDate: row.balance_date,
+                fetchedAt: row.fetched_at,
+              },
+      }));
+    });
+  }
+
+  // Sets an account's role or how its balance is read. Returns false when
+  // there is no such account. Setting a role stores nothing by itself: the
+  // next sync does the first fetch.
+  setAccount(
+    id: string,
+    change: { role?: AccountRole; owedIsNegative?: boolean; cashIsAvailable?: boolean },
+  ): boolean {
+    return this.sql.transaction(() => {
+      if (!this.accountRow(id)) return false;
+      if (change.role !== undefined) {
+        this.sql.all("UPDATE accounts SET role = ? WHERE id = ?", change.role, id);
+      }
+      if (change.owedIsNegative !== undefined) {
+        this.sql.all(
+          "UPDATE accounts SET owed_is_negative = ? WHERE id = ?",
+          change.owedIsNegative ? 1 : 0,
+          id,
+        );
+      }
+      if (change.cashIsAvailable !== undefined) {
+        this.sql.all(
+          "UPDATE accounts SET cash_is_available = ? WHERE id = ?",
+          change.cashIsAvailable ? 1 : 0,
+          id,
+        );
+      }
+      return true;
+    });
+  }
+
+  // Adds one account's new transactions and its balance, all or nothing.
+  // A transaction the ledger already holds for this account (by the bank's
+  // id) is skipped. Refuses an account with no role or the role ignored,
+  // writing nothing. The balance is recorded even when no row is new.
+  appendSynced(
+    accountId: string,
+    rows: SyncedRow[],
+    balance: BalanceReading | null,
+    rulesVersion: string | null = null,
+    maxRows: number = Number.POSITIVE_INFINITY,
+  ): SyncedAppendResult {
+    const at = new Date().toISOString();
+    return this.sql.transaction((): SyncedAppendResult => {
+      const before = this.count();
+      const account = this.accountRow(accountId);
+      if (!account) return { ok: false, reason: "unknown-account", total: before };
+      if (account.role !== "cash" && account.role !== "card") {
+        return { ok: false, reason: "no-role", total: before };
+      }
+      const seen = new Set<string>();
+      const fresh = rows.filter((row) => {
+        if (!row.sourceId || seen.has(row.sourceId)) return false;
+        seen.add(row.sourceId);
+        const stored = this.sql.all<{ n: number }>(
+          "SELECT COUNT(*) AS n FROM transactions WHERE account_id = ? AND source_id = ?",
+          accountId,
+          row.sourceId,
+        )[0];
+        return Number(stored?.n ?? 0) === 0;
+      });
+      const total = before + fresh.length;
+      if (total > maxRows) return { ok: false, reason: "limit", total };
+
+      let version = this.version();
+      if (fresh.length) {
+        version += 1;
+        // One saved layout per account, made at its first stored row.
+        const uploadId = account.upload_id ?? insertUpload(this.sql, SYNCED_LAYOUT, at);
+        if (account.upload_id === null) {
+          this.sql.all("UPDATE accounts SET upload_id = ? WHERE id = ?", uploadId, accountId);
+        }
+        const SYNC_BATCH = 16;
+        for (let offset = 0; offset < fresh.length; offset += SYNC_BATCH) {
+          const chunk = fresh.slice(offset, offset + SYNC_BATCH);
+          const placeholders = chunk.map(() => "(?, ?, ?, ?, ?, ?)").join(", ");
+          const bindings = chunk.flatMap((row) => [
+            JSON.stringify(row.payload),
+            storedCategory(row.category),
+            row.key,
+            uploadId,
+            accountId,
+            row.sourceId,
+          ]);
+          this.sql.all(
+            `INSERT INTO transactions (payload, category, dedupe_key, upload_id, account_id, source_id) VALUES ${placeholders}`,
+            ...bindings,
+          );
+        }
+        const days = fresh
+          .map((row) => row.payload.Date ?? "")
+          .filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day))
+          .sort();
+        const first = days[0] ?? null;
+        const last = days[days.length - 1] ?? null;
+        this.noteRowsAdded(before, version, { startDate: first, endDate: last }, rulesVersion, at);
+        const earliest = earlier(account.earliest_synced, first);
+        if (earliest) {
+          this.sql.all("UPDATE accounts SET earliest_synced = ? WHERE id = ?", earliest, accountId);
+        }
+      }
+      if (balance) {
+        const amount =
+          account.role === "card"
+            ? account.owed_is_negative !== 0
+              ? -balance.balanceCents
+              : balance.balanceCents
+            : account.cash_is_available !== 0 && balance.availableCents !== null
+              ? balance.availableCents
+              : balance.balanceCents;
+        this.sql.all(
+          `INSERT INTO balances (account_id, balance_cents, available_cents, amount_cents, balance_date, fetched_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          accountId,
+          balance.balanceCents,
+          balance.availableCents,
+          // A card that reports -0 owes nothing.
+          amount === 0 ? 0 : amount,
+          balance.balanceDate,
+          at,
+        );
+      }
+      return {
+        ok: true,
+        added: fresh.length,
+        duplicates: rows.length - fresh.length,
+        total,
+        version,
+      };
+    });
+  }
+
+  // ---- Sync runs ----
+
+  recordSyncRun(run: SyncRun): void {
+    this.sql.all(
+      `INSERT INTO sync_runs (started_at, finished_at, outcome, added, problems, manual)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      run.startedAt,
+      run.finishedAt,
+      run.outcome,
+      run.added,
+      JSON.stringify(run.problems),
+      run.manual ? 1 : 0,
+    );
+    // The history is for the status line, not an archive.
+    this.sql.all(
+      "DELETE FROM sync_runs WHERE id <= (SELECT MAX(id) FROM sync_runs) - 200",
+    );
+  }
+
+  // The latest run, and when a run last stored everything it asked for or
+  // part of it.
+  syncState(): { last: SyncRun | null; lastSuccessAt: string | null } {
+    return this.sql.transaction(() => {
+      const row = this.sql.all<{
+        started_at: string;
+        finished_at: string;
+        outcome: string;
+        added: number;
+        problems: string;
+        manual: number;
+      }>("SELECT started_at, finished_at, outcome, added, problems, manual FROM sync_runs ORDER BY id DESC LIMIT 1")[0];
+      const success = this.sql.all<{ finished_at: string }>(
+        "SELECT finished_at FROM sync_runs WHERE outcome IN ('ok', 'partial') ORDER BY id DESC LIMIT 1",
+      )[0];
+      let problems: SyncProblem[] = [];
+      try {
+        const parsed: unknown = row ? JSON.parse(row.problems) : [];
+        if (Array.isArray(parsed)) problems = parsed as SyncProblem[];
+      } catch {
+        problems = [];
+      }
+      return {
+        last: row
+          ? {
+              startedAt: row.started_at,
+              finishedAt: row.finished_at,
+              outcome: row.outcome === "ok" || row.outcome === "partial" ? row.outcome : "failed",
+              added: Number(row.added),
+              problems,
+              manual: row.manual !== 0,
+            }
+          : null,
+        lastSuccessAt: success?.finished_at ?? null,
+      };
     });
   }
 }
