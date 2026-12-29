@@ -520,6 +520,7 @@ export class LedgerStore {
       // fetches their history again.
       this.sql.all("DELETE FROM balances");
       this.sql.all("UPDATE accounts SET upload_id = NULL, earliest_synced = NULL");
+      this.sql.all("DELETE FROM ledger_meta WHERE key LIKE 'first_fetch:%'");
       this.sql.all(
         "DELETE FROM ledger_meta WHERE key IN ('intent', 'intent_version', 'uploaded_at', 'start_date', 'end_date', 'category_rules_version')",
       );
@@ -640,7 +641,31 @@ export class LedgerStore {
     });
   }
 
+  // ---- Small settings kept with the ledger (the sync's schedule and counts) ----
+
+  meta(key: string): string | null {
+    return this.readMeta(key);
+  }
+
+  setMeta(key: string, value: string): void {
+    this.putMeta(key, value);
+  }
+
   // ---- Synced accounts ----
+
+  // Which of these bank ids the ledger does not hold yet for this account.
+  freshSourceIds(accountId: string, sourceIds: string[]): string[] {
+    return this.sql.transaction(() =>
+      sourceIds.filter((sourceId) => {
+        const stored = this.sql.all<{ n: number }>(
+          "SELECT COUNT(*) AS n FROM transactions WHERE account_id = ? AND source_id = ?",
+          accountId,
+          sourceId,
+        )[0];
+        return Number(stored?.n ?? 0) === 0;
+      }),
+    );
+  }
 
   private accountRow(id: string):
     | {

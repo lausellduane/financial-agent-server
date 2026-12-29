@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { categorizeNarrative, isCardFinanceCharge, isCoreSweep, isSecurityTrade } from "./categories.ts";
+import {
+  categorizeNarrative,
+  isCardFinanceCharge,
+  isCardPaymentReceived,
+  isCoreSweep,
+  isSecurityTrade,
+} from "./categories.ts";
 import { MAX_LEDGER_ROWS } from "./constants.ts";
 import { parseCsv } from "./server.ts";
 import {
@@ -198,4 +204,22 @@ test("card interest and fees are spending under other, by rule", () => {
   assert.equal(isCardFinanceCharge("INTEREST EARNED FDIC INSURED DEPOSIT"), false);
   assert.equal(categorizeNarrative("ADJUST FEE CHARGED ATM FEE REBATE (Cash)", 300, true), "transfers");
   assert.equal(isCardFinanceCharge("DEBIT CARD PURCHASE LATE FEE RECORDS"), false);
+});
+
+test("a payment arriving on a card is credit-cards, and a merchant credit is still a refund", () => {
+  // The three wordings the real cards use, one of them cut short by the bank.
+  for (const text of ["AUTOMATIC PAYMENT - THANK", "MOBILE PAYMENT - THANK YOU", "ONLINE PAYMENT - THANK YOU", "Payment Thank You-Mobile"]) {
+    assert.equal(isCardPaymentReceived(text), true, text);
+    assert.equal(categorizeNarrative(text, 25000, true), "credit-cards", text);
+  }
+  // A statement credit for a merchant offer keeps that merchant's category,
+  // so it reduces that spending like a refund.
+  assert.equal(isCardPaymentReceived("$7 Disney Streaming Credit"), false);
+  assert.equal(categorizeNarrative("$7 Disney Streaming Credit", 700, true), "subscriptions");
+  // A refund from a merchant with no rule is still left as a refund, not a payment.
+  assert.notEqual(categorizeNarrative("ZOOPLEX SNACKBAR REFUND", 950, true, true), "credit-cards");
+  // On a signed feed a charge is never a payment received, whatever it says.
+  assert.notEqual(categorizeNarrative("THANK YOU PAYMENT - THANK YOU CARDS LLC", -1299, true), "credit-cards");
+  // An ordinary payment that does not thank anyone is not one.
+  assert.equal(isCardPaymentReceived("PAYMENT RECEIVED FROM JANE"), false);
 });

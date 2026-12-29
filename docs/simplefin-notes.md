@@ -19,6 +19,7 @@ No problems were reported by SimpleFIN for the accounts that did come back.
 - Every account gave a currency (`USD`), a balance, an available balance and a balance date of the same day.
 - Every transaction had an id, a posted date, a description and a time of purchase (`transacted_at`).
 - No pending transactions were returned, on any account.
+- A posted time is stored as its date in UTC. The dates read this way matched the days shown by the check.
 - No description was empty.
 - Account names end in the last four digits of the account, in brackets.
 

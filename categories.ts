@@ -26,7 +26,7 @@ export const CATEGORIES = [
 export type Category = (typeof CATEGORIES)[number];
 
 // Bump this when merchant rules change so a stored ledger is rechecked once.
-export const CATEGORY_RULES_VERSION = "18";
+export const CATEGORY_RULES_VERSION = "19";
 
 // "money-in" holds deposits that are neither income nor a refund: a generic
 // direct deposit, an ACH credit, a tax refund, Social Security, a check
@@ -645,6 +645,15 @@ export function isCoreSweep(text: string): boolean {
   return /^\s*(PURCHASE\s+INTO|REDEMPTION\s+FROM)\s+CORE\s+ACCOUNT\b/.test(text.toUpperCase());
 }
 
+// A payment arriving on a card, as the card's own statement words it:
+// "ONLINE PAYMENT - THANK YOU", "MOBILE PAYMENT - THANK YOU", "AUTOMATIC
+// PAYMENT - THANK" (cut short by the bank). It is the other side of the
+// payment that left the cash account, so it is credit-cards on the card too:
+// never spending, never income, and not a refund.
+export function isCardPaymentReceived(text: string): boolean {
+  return /\bPAYMENT\b[\s-]*THANK\b/.test(text.toUpperCase());
+}
+
 // Interest and fees a card issuer adds to the balance. They are spending, and
 // no merchant's, so a rule files them under other and the model never guesses.
 export function isCardFinanceCharge(text: string): boolean {
@@ -853,6 +862,9 @@ export function categorizeNarrative(
   // would otherwise call every outflow a transfer.
   if (isMortgagePayment(text)) return "housing/mortgage";
   if (isCardFinanceCharge(text)) return "other";
+  // On a signed feed only a credit is a payment received. A charge whose
+  // merchant name happens to read this way stays a charge.
+  if (isCardPaymentReceived(text) && (!signedLedger || amountCents > 0)) return "credit-cards";
   // Before the card and bank rules: an auto lender's name often contains a
   // bank's ("CHASE AUTO FINANCE"), and the payment is spending either way.
   if (isCarPayment(text)) return "car-payment";

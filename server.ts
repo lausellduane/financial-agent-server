@@ -17,7 +17,9 @@ import {
   parseCategoryAssignments,
   type Category,
 } from "./categories.js";
-import type { LedgerStore } from "./ledger-store.js";
+import { SYNCED_LAYOUT, type LedgerStore } from "./ledger-store.js";
+import { fetchAccounts, parseAccessUrl } from "./simplefin.js";
+import { scheduleTick, type SyncDeps } from "./sync.js";
 import { openNodeLedger, type NodeLedger } from "./node-ledger.js";
 import { MAX_LEDGER_ROWS, MAX_UPLOAD_BYTES, PORT } from "./constants.js";
 import { completeChat, llmProvider, ollamaModel, workersAiModel } from "./llm.js";
@@ -407,6 +409,39 @@ function ledgerPurchases(records: LedgerRecord[], fieldsFor: RuleContext): Set<s
       };
     }),
   );
+}
+
+// Categories for rows a sync is about to add, in order. It is the path an
+// upload takes: the rules first, and the model only for merchants the rules
+// do not know. The ledger's purchases are included, so a credit from a
+// merchant already bought from reads as a refund.
+export async function categorizeSyncedRows(payloads: Record<string, string>[]): Promise<string[]> {
+  if (!payloads.length) return [];
+  const stored = (await readLedger()).records;
+  const drafts: LedgerRecord[] = payloads.map((payload, index) => ({
+    id: -1 - index,
+    payload,
+    category: null,
+    layout: SYNCED_LAYOUT,
+  }));
+  const all = [...stored, ...drafts];
+  const context = ruleContext(all);
+  const resolved = await resolveCategories(drafts, context, ledgerPurchases(all, context));
+  return resolved.map((record) => record.category ?? "unknown");
+}
+
+// What a sync needs, or null when SimpleFIN is not set up on this server.
+export async function syncDeps(): Promise<SyncDeps | null> {
+  const raw = process.env.SIMPLEFIN_ACCESS_URL?.trim();
+  if (!raw) return null;
+  const access = parseAccessUrl(raw);
+  return {
+    store: await nodeStore(),
+    fetchAccounts: (window) => fetchAccounts(access, window),
+    categorize: categorizeSyncedRows,
+    maxRows: MAX_LEDGER_ROWS,
+    rulesVersion: CATEGORY_RULES_VERSION,
+  };
 }
 
 type OmittedRows = {
@@ -952,6 +987,24 @@ if (isNodeEntry) {
   }
   if (host) app.listen(port, host, ready);
   else app.listen(port, ready);
+  // Fetch from the banks on the schedule. The check runs each minute and does
+  // nothing unless a sync is due. Without SimpleFIN set up it never fetches.
+  const tick = () => {
+    syncDeps()
+      .then((deps) => (deps ? scheduleTick(deps) : null))
+      .then((outcome) => {
+        if (outcome?.status === "done") {
+          const { run } = outcome;
+          console.log(`Sync ${run.outcome}: ${run.added} new rows, ${run.problems.length} problems`);
+        }
+      })
+      .catch((error: unknown) => {
+        // The message of a settings error never repeats the setting.
+        console.error("Sync could not start:", error instanceof Error ? error.message : "unknown error");
+      });
+  };
+  setTimeout(tick, 15_000).unref();
+  setInterval(tick, 60_000).unref();
   // Close the ledger file cleanly when the service is stopped or restarted.
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
     process.once(signal, () => {
