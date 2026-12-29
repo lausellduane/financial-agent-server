@@ -100,6 +100,18 @@ export type BalanceReading = {
   balanceDate: string;
 };
 
+// One day's daily alert: when sending began, and how it went.
+export type AlertDay = {
+  // YYYY-MM-DD in the alert's time zone.
+  day: string;
+  recordedAt: string;
+  deliveredAt: string | null;
+  attempts: number;
+  // Why the latest try failed. Null while a try is under way, after a try
+  // that was cut short, and once delivered.
+  lastError: string | null;
+};
+
 export type SyncedAppendResult =
   | { ok: true; added: number; duplicates: number; total: number; version: number }
   | { ok: false; reason: "unknown-account" | "no-role" | "limit"; total: number };
@@ -1278,5 +1290,69 @@ export class LedgerStore {
       );
       return true;
     });
+  }
+
+  // ---- The daily alert ----
+
+  // Time of day, time zone and private mode, as the owner set them. A key
+  // never set is absent.
+  alertSettings(): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const row of this.sql.all<{ key: string; value: string }>("SELECT key, value FROM alert_settings")) {
+      out[row.key] = row.value;
+    }
+    return out;
+  }
+
+  setAlertSetting(key: string, value: string): void {
+    this.sql.all(
+      "INSERT INTO alert_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      key,
+      value,
+    );
+  }
+
+  alertDay(day: string): AlertDay | null {
+    const row = this.sql.all<{
+      day: string;
+      recorded_at: string;
+      delivered_at: string | null;
+      attempts: number;
+      last_error: string | null;
+    }>("SELECT day, recorded_at, delivered_at, attempts, last_error FROM alerts_sent WHERE day = ?", day)[0];
+    if (!row) return null;
+    return {
+      day: row.day,
+      recordedAt: row.recorded_at,
+      deliveredAt: row.delivered_at || null,
+      attempts: Number(row.attempts),
+      lastError: row.last_error || null,
+    };
+  }
+
+  // Notes that a send for this day is starting, before anything is
+  // published. The day's row is made on the first try; every try counts, and
+  // clears the last error, so a try that was cut short leaves no error.
+  startAlertAttempt(day: string, at: string = new Date().toISOString()): void {
+    this.sql.all(
+      `INSERT INTO alerts_sent (day, recorded_at, attempts) VALUES (?, ?, 1)
+       ON CONFLICT(day) DO UPDATE SET attempts = attempts + 1, last_error = NULL`,
+      day,
+      at,
+    );
+  }
+
+  markAlertDelivered(day: string, at: string = new Date().toISOString()): void {
+    this.sql.all("UPDATE alerts_sent SET delivered_at = ?, last_error = NULL WHERE day = ?", at, day);
+  }
+
+  noteAlertFailure(day: string, error: string): void {
+    this.sql.all("UPDATE alerts_sent SET last_error = ? WHERE day = ?", error.slice(0, 200), day);
+  }
+
+  // When the most recent daily alert reached the notification service.
+  lastAlertDeliveredAt(): string | null {
+    const row = this.sql.all<{ at: string | null }>("SELECT MAX(delivered_at) AS at FROM alerts_sent")[0];
+    return row?.at || null;
   }
 }

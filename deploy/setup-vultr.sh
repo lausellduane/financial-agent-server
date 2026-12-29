@@ -27,6 +27,14 @@
 #
 # To try a branch before it is merged: FINANCE_BRANCH=feat/x bash setup-vultr.sh NAME
 #
+# For the daily alert, run it with FINANCE_NTFY_DOMAIN=ntfy.example.com. That
+# installs ntfy from ntfy's own package source, on 127.0.0.1 only, refusing
+# everything without a sign-in; gives the finance server a publish-only token
+# in /etc/finance.env; caps its memory; adds the name to Caddy; and installs
+# `finance-ntfy-phone`, which you run yourself to make the phone's login. The
+# step stops ntfy and fails if the alert topic can be read or written without
+# a sign-in. Later runs keep ntfy without the variable.
+#
 # Once the name is proxied through Cloudflare, run it again with
 # FINANCE_CLOUDFLARE_ONLY=1. Caddy then answers this name only for requests that
 # come from Cloudflare's own addresses, so nobody can reach the server around the
@@ -391,6 +399,174 @@ ACCOUNTS
 chmod 755 "/usr/local/bin/$NAME-accounts"
 note "$NAME-simplefin-claim, $NAME-simplefin-check and $NAME-accounts"
 
+# ---- ntfy, for the daily alert ----
+# Asked for with FINANCE_NTFY_DOMAIN=ntfy.example.com. Later runs keep it.
+ntfy_domain="${FINANCE_NTFY_DOMAIN:-}"
+if [[ -z "$ntfy_domain" ]]; then
+  ntfy_domain="$(sed -n "s/^# $NAME-ntfy-setup: begin \(.*\)$/\1/p" "$caddyfile" | head -1)"
+fi
+if [[ -n "$ntfy_domain" ]]; then
+  say "Alerts: ntfy at $ntfy_domain"
+  [[ "$ntfy_domain" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$ ]] || fail "FINANCE_NTFY_DOMAIN is not a host name."
+  [[ "$ntfy_domain" != "$DOMAIN" ]] || fail "ntfy needs its own name, not the app's."
+  ntfy_port="${FINANCE_NTFY_PORT:-2586}"
+  ntfy_conf="/etc/ntfy/server.yml"
+  ntfy_local="http://127.0.0.1:$ntfy_port"
+
+  if ! command -v ntfy >/dev/null 2>&1; then
+    # ntfy's own package source, as its install page gives it.
+    mkdir -p /etc/apt/keyrings
+    curl -fsSL -m 60 -o /etc/apt/keyrings/ntfy.gpg https://archive.ntfy.sh/apt/keyring.gpg \
+      || fail "could not fetch ntfy's signing key."
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/ntfy.gpg] https://archive.ntfy.sh/apt stable main" \
+      > /etc/apt/sources.list.d/ntfy.list
+    apt-get update -qq
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ntfy >/dev/null
+    note "Installed ntfy $(ntfy --version 2>/dev/null | head -1 | awk '{print $2}')."
+  fi
+  if ! systemctl is-active --quiet ntfy; then
+    busy="$(ss -ltnH "sport = :$ntfy_port" 2>/dev/null || true)"
+    [[ -z "$busy" ]] || fail "something else is already listening on port $ntfy_port. Pick another: FINANCE_NTFY_PORT=2587"
+  fi
+
+  # The topic and the publish token are made once and kept. Neither is shown.
+  env_value() { sed -n "s/^$1=//p" "$envfile" | head -1; }
+  set_env() {
+    if grep -q "^$1=" "$envfile"; then sed -i "s|^$1=.*|$1=$2|" "$envfile"; else printf '%s=%s\n' "$1" "$2" >> "$envfile"; fi
+  }
+  random_text() { LC_ALL=C tr -dc 'a-z0-9' < /dev/urandom | head -c "$1" || true; }
+  ntfy_topic="$(env_value NTFY_TOPIC)"
+  [[ "$ntfy_topic" =~ ^[-_A-Za-z0-9]{8,64}$ ]] || ntfy_topic="money-$(random_text 12)"
+  ntfy_token="$(env_value NTFY_TOKEN)"
+  [[ "$ntfy_token" =~ ^tk_[a-z0-9]{29}$ ]] || ntfy_token="tk_$(random_text 29)"
+  # The publishing user signs in with its token only. Its password is random
+  # and thrown away; ntfy just needs one to exist.
+  publisher_hash="$(caddy hash-password --plaintext "$(random_text 40)")"
+
+  mkdir -p /etc/ntfy
+  ( umask 077
+    cat > "$ntfy_conf.new" <<NTFY
+# Written by financial-agent-server's deploy/setup-vultr.sh. A later run
+# rewrites it.
+base-url: "https://$ntfy_domain"
+# Reached only through Caddy, and by the finance server on this machine.
+listen-http: "127.0.0.1:$ntfy_port"
+behind-proxy: true
+cache-file: "/var/cache/ntfy/cache.db"
+auth-file: "/var/lib/ntfy/user.db"
+# Nobody reads or writes anything without a sign-in.
+auth-default-access: "deny-all"
+# The finance server may publish to the one topic and read nothing.
+auth-users:
+  - "$NAME-publisher:$publisher_hash:user"
+auth-access:
+  - "$NAME-publisher:$ntfy_topic:wo"
+auth-tokens:
+  - "$NAME-publisher:$ntfy_token:finance server"
+NTFY
+  )
+  mv "$ntfy_conf.new" "$ntfy_conf"
+  if id ntfy >/dev/null 2>&1; then chown root:ntfy "$ntfy_conf"; chmod 640 "$ntfy_conf"; else chmod 600 "$ntfy_conf"; fi
+
+  # ntfy is small. The cap is so it can never take what Cap Court needs.
+  mkdir -p /etc/systemd/system/ntfy.service.d
+  cat > /etc/systemd/system/ntfy.service.d/$NAME.conf <<'OVERRIDE'
+[Service]
+MemoryMax=128M
+Restart=always
+RestartSec=3
+OVERRIDE
+  systemd-analyze verify ntfy.service >/dev/null 2>&1 || note "systemd-analyze had remarks about ntfy.service; see: systemd-analyze verify ntfy.service"
+  systemctl daemon-reload
+  systemctl enable ntfy >/dev/null 2>&1
+  systemctl restart ntfy
+  ready=""
+  for _ in $(seq 1 20); do
+    if curl -fsS -m 3 "$ntfy_local/v1/health" >/dev/null 2>&1; then ready=1; break; fi
+    sleep 1
+  done
+  [[ -n "$ready" ]] || fail "ntfy did not start. See: journalctl -u ntfy -n 30"
+
+  # The step does not finish if the topic can be read or written without a
+  # sign-in, or if the finance server's token can read it. ntfy is stopped
+  # rather than left open.
+  ntfy_code() { curl -s -o /dev/null -m 10 -w '%{http_code}' "$@" || true; }
+  refuse_open() {
+    systemctl disable --now ntfy >/dev/null 2>&1 || true
+    fail "$1 ntfy was stopped and switched off. Nothing was changed for the finance server."
+  }
+  code_read="$(ntfy_code "$ntfy_local/$ntfy_topic/json?poll=1")"
+  [[ "$code_read" == "401" || "$code_read" == "403" ]] \
+    || refuse_open "a request with no sign-in could read the alert topic (ntfy answered $code_read)."
+  code_write="$(ntfy_code -X POST -H 'Content-Type: application/json' -d "{\"topic\":\"$ntfy_topic\",\"message\":\"check\"}" "$ntfy_local/")"
+  [[ "$code_write" == "401" || "$code_write" == "403" ]] \
+    || refuse_open "a request with no sign-in could publish to the alert topic (ntfy answered $code_write)."
+  code_token="$(ntfy_code -H "Authorization: Bearer $ntfy_token" "$ntfy_local/$ntfy_topic/json?poll=1")"
+  [[ "$code_token" == "401" || "$code_token" == "403" ]] \
+    || refuse_open "the finance server's token could read the alert topic (ntfy answered $code_token), and it must only publish."
+  note "ntfy runs on 127.0.0.1:$ntfy_port. With no sign-in it refuses reading ($code_read) and publishing ($code_write)."
+
+  # HTTPS for the phone. This name is not behind Cloudflare Access: the phone
+  # app cannot pass that sign-in. ntfy's own login guards it.
+  cp -p "$caddyfile" "$caddyfile.before-$NAME-ntfy"
+  if grep -q "^# $NAME-ntfy-setup: begin" "$caddyfile"; then
+    sed -i "/^# $NAME-ntfy-setup: begin/,/^# $NAME-ntfy-setup: end/d" "$caddyfile"
+  fi
+  sed -i -e :a -e '/^\n*$/{$d;N;ba' -e '}' "$caddyfile"
+  cat >> "$caddyfile" <<CADDY
+
+# $NAME-ntfy-setup: begin $ntfy_domain
+$ntfy_domain {
+	reverse_proxy 127.0.0.1:$ntfy_port
+}
+# $NAME-ntfy-setup: end
+CADDY
+  if caddy validate --config "$caddyfile" >/dev/null 2>&1; then
+    systemctl reload caddy
+    rm -f "$caddyfile.before-$NAME-ntfy"
+  else
+    mv "$caddyfile.before-$NAME-ntfy" "$caddyfile"
+    fail "Caddy would not take the ntfy part, so its file was put back as it was."
+  fi
+
+  # Only now does the finance server learn where to publish.
+  if ! grep -q '^NTFY_URL=' "$envfile"; then
+    printf '\n# The daily alert. Written by setup-vultr.sh; the token is the finance server'"'"'s own.\n' >> "$envfile"
+  fi
+  set_env NTFY_URL "$ntfy_local"
+  set_env NTFY_TOPIC "$ntfy_topic"
+  set_env NTFY_TOKEN "$ntfy_token"
+  set_env ALERT_CLICK_URL "https://$DOMAIN/"
+  chmod 600 "$envfile"
+  systemctl restart "$NAME"
+
+  cat > "/usr/local/bin/$NAME-ntfy-phone" <<PHONE
+#!/usr/bin/env bash
+# Written by financial-agent-server's deploy/setup-vultr.sh.
+# Makes the login the phone uses to read the alerts, and says what to enter in
+# the ntfy app. It asks for a password: choose one and keep it. Run as root.
+set -euo pipefail
+[[ \$EUID -eq 0 ]] || { echo "Run this as root." >&2; exit 1; }
+topic="\$(sed -n 's/^NTFY_TOPIC=//p' "$envfile" | head -1)"
+[[ -n "\$topic" ]] || { echo "ntfy is not set up yet. Run setup-vultr.sh with FINANCE_NTFY_DOMAIN." >&2; exit 1; }
+if ntfy user list 2>&1 | grep -q "user phone "; then
+  echo "The login 'phone' already exists. To change its password: ntfy user change-pass phone"
+else
+  echo "Choose a password for the phone's login."
+  ntfy user add phone
+fi
+# The phone may read the one topic and nothing else.
+ntfy access phone "\$topic" ro
+echo
+echo "In the ntfy app on the phone:"
+echo "  1. Subscribe to topic:  \$topic"
+echo "  2. Use another server:  https://$ntfy_domain"
+echo "  3. Sign in as:          phone   (the password you just chose)"
+PHONE
+  chmod 755 "/usr/local/bin/$NAME-ntfy-phone"
+  note "The finance server publishes to it. For the phone's login: $NAME-ntfy-phone"
+fi
+
 say "Done"
 note "The app:       https://$DOMAIN"
 note "Settings:      $envfile   (then: systemctl restart $NAME)"
@@ -402,6 +578,11 @@ else
 fi
 if grep -Eq '^SIMPLEFIN_ACCESS_URL=.+' "$envfile"; then :; else
   note "SimpleFIN is not connected yet. When you have a setup token: $NAME-simplefin-claim"
+fi
+if [[ -n "$ntfy_domain" ]]; then
+  note "Alerts:        https://$ntfy_domain   (phone steps: deploy/README.md)"
+else
+  note "The daily alert is not set up. To add it: FINANCE_NTFY_DOMAIN=ntfy.example.com bash setup-vultr.sh $DOMAIN"
 fi
 if grep -Eq '^WORKERS_AI_API_TOKEN=.+' "$envfile"; then :; else
   note "The model token is not filled in yet. Uploads still work; rows the rules cannot read stay uncategorized."
