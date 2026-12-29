@@ -397,7 +397,22 @@ cd "$code"
 sudo -u "$RUN_AS" -H env LEDGER_DB="$data/ledger.db" node --import tsx scripts/accounts.ts "\$@"
 ACCOUNTS
 chmod 755 "/usr/local/bin/$NAME-accounts"
-note "$NAME-simplefin-claim, $NAME-simplefin-check and $NAME-accounts"
+cat > "/usr/local/bin/$NAME-plan" <<PLAN
+#!/usr/bin/env bash
+# Written by financial-agent-server's deploy/setup-vultr.sh.
+# The monthly plan: review suggestions, set card payments, add and change
+# items, and see today's alert without sending it. It shows amounts.
+#   $NAME-plan                 this month's plan
+#   $NAME-plan suggestions     what the ledger suggests
+#   $NAME-plan help            every command
+# Run as root.
+set -euo pipefail
+[[ \$EUID -eq 0 ]] || { echo "Run this as root." >&2; exit 1; }
+cd "$code"
+sudo -u "$RUN_AS" -H env LEDGER_DB="$data/ledger.db" node --import tsx scripts/plan.ts "\$@"
+PLAN
+chmod 755 "/usr/local/bin/$NAME-plan"
+note "$NAME-simplefin-claim, $NAME-simplefin-check, $NAME-accounts and $NAME-plan"
 
 # ---- ntfy, for the daily alert ----
 # Asked for with FINANCE_NTFY_DOMAIN=ntfy.example.com. Later runs keep it.
