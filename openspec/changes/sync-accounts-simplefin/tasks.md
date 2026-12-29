@@ -37,9 +37,9 @@
 
 ## 6. API
 
-- [ ] 6.1 Add `GET /api/accounts` (including whether each account has stored transactions), `PUT /api/accounts/:id`, `GET /api/sync` and `POST /api/sync` behind the Access check. Verify with route tests, including that no response contains the credential and that all four refuse a request with no sign-in
-- [ ] 6.2 Add the overlap warning to `POST /api/upload`. Verify with tests for a file wholly before the earliest synced date and one that overlaps it
-- [ ] 6.3 Document the routes and the sync status values in `docs/account-sync.md`. Verify each documented example against a running local server
+- [x] 6.1 Add `GET /api/accounts` (including whether each account has stored transactions), `PUT /api/accounts/:id`, `GET /api/sync` and `POST /api/sync` behind the Access check. Verify with route tests, including that no response contains the credential and that all four refuse a request with no sign-in
+- [x] 6.2 Add the overlap warning to `POST /api/upload`. Verify with tests for a file wholly before the earliest synced date and one that overlaps it
+- [x] 6.3 Document the routes and the sync status values in `docs/account-sync.md`. Verify each documented example against a running local server
 
 ## 7. Server setup
 

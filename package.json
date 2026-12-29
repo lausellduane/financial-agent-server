@@ -5,7 +5,7 @@
   "main": "index.js",
   "scripts": {
     "start": "tsx server.ts",
-    "test": "tsx --test workers-ai-text.test.ts parse-csv.test.ts llm.test.ts indexes.test.ts monthly-spend.test.ts spend-cents.test.ts node-spend.test.ts node-ledger.test.ts access.test.ts simplefin.test.ts simplefin-report.test.ts sync.test.ts && vitest run"
+    "test": "tsx --test workers-ai-text.test.ts parse-csv.test.ts llm.test.ts indexes.test.ts monthly-spend.test.ts spend-cents.test.ts node-spend.test.ts node-ledger.test.ts access.test.ts simplefin.test.ts simplefin-report.test.ts sync.test.ts sync-routes.test.ts && vitest run"
   },
   "repository": {
     "type": "git",

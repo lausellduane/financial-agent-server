@@ -99,6 +99,12 @@ function nextUtcDay(now: Date): string {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString();
 }
 
+// When a sync may next be asked for: null when one is allowed now, or the
+// time today's allowance resets.
+export function manualSyncAllowedAt(store: LedgerStore, now: Date = new Date()): string | null {
+  return readCount(store, now).general >= DAILY_REQUEST_BUDGET ? nextUtcDay(now) : null;
+}
+
 // ---- One sync ----
 
 export type SyncDeps = {
@@ -383,6 +389,12 @@ export function scheduledSyncDue(store: LedgerStore, now: Date, schedule: SyncSc
 
 export function markSlotRun(store: LedgerStore, now: Date, schedule: SyncSchedule): void {
   store.setMeta("sync_last_slot", currentSlot(now, schedule).toISOString());
+}
+
+// When the next scheduled sync is due.
+export function nextScheduledSync(store: LedgerStore, now: Date = new Date()): string {
+  const SIX_HOURS = 6 * 3600 * 1000;
+  return new Date(currentSlot(now, readSchedule(store)).getTime() + SIX_HOURS).toISOString();
 }
 
 // One tick of the schedule: runs a sync when one is due. Call it every minute.

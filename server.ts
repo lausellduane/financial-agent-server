@@ -18,8 +18,15 @@ import {
   type Category,
 } from "./categories.js";
 import { SYNCED_LAYOUT, type LedgerStore } from "./ledger-store.js";
-import { fetchAccounts, parseAccessUrl } from "./simplefin.js";
-import { scheduleTick, type SyncDeps } from "./sync.js";
+import { SimplefinError, fetchAccounts, parseAccessUrl } from "./simplefin.js";
+import {
+  manualSyncAllowedAt,
+  nextScheduledSync,
+  runSync,
+  scheduleTick,
+  syncIsRunning,
+  type SyncDeps,
+} from "./sync.js";
 import { openNodeLedger, type NodeLedger } from "./node-ledger.js";
 import { MAX_LEDGER_ROWS, MAX_UPLOAD_BYTES, PORT } from "./constants.js";
 import { completeChat, llmProvider, ollamaModel, workersAiModel } from "./llm.js";
@@ -430,6 +437,17 @@ export async function categorizeSyncedRows(payloads: Record<string, string>[]): 
   return resolved.map((record) => record.category ?? "unknown");
 }
 
+// Tests set this to stand in for SimpleFIN, so no test makes a live request.
+let testSimplefin: SyncDeps["fetchAccounts"] | null = null;
+
+export function setSimplefinForTests(fetchImpl: SyncDeps["fetchAccounts"] | null): void {
+  testSimplefin = fetchImpl;
+}
+
+function syncConfigured(): boolean {
+  return !!process.env.SIMPLEFIN_ACCESS_URL?.trim();
+}
+
 // What a sync needs, or null when SimpleFIN is not set up on this server.
 export async function syncDeps(): Promise<SyncDeps | null> {
   const raw = process.env.SIMPLEFIN_ACCESS_URL?.trim();
@@ -437,7 +455,7 @@ export async function syncDeps(): Promise<SyncDeps | null> {
   const access = parseAccessUrl(raw);
   return {
     store: await nodeStore(),
-    fetchAccounts: (window) => fetchAccounts(access, window),
+    fetchAccounts: testSimplefin ?? ((window) => fetchAccounts(access, window)),
     categorize: categorizeSyncedRows,
     maxRows: MAX_LEDGER_ROWS,
     rulesVersion: CATEGORY_RULES_VERSION,
@@ -777,6 +795,10 @@ app.post(
         });
         return;
       }
+      // Rows dated inside a period the sync already covers may repeat synced
+      // transactions. A bank export and the sync word one charge differently,
+      // so they cannot be matched. The upload goes through, with a count.
+      const overlap = saved.added ? await syncedOverlap(pending.map((row) => row.payload), layout) : null;
       const fields = rows[0] ? Object.keys(rows[0]) : [];
       const displayFields = rows.length ? pickDisplayFields(rows) : null;
       const columns = fields.map((field) => columnStats(rows, field));
@@ -800,6 +822,12 @@ app.post(
         duplicates: rows.length - saved.added,
         total: saved.total,
         uncategorized,
+        ...(overlap
+          ? {
+              syncedOverlap: overlap,
+              warning: `${overlap.rows} of these rows are dated on or after ${overlap.since}, where accounts are already synced, and may repeat synced transactions.`,
+            }
+          : {}),
         fields,
         mappedFields: displayFields,
         columns,
@@ -924,6 +952,149 @@ app.get("/api/report", async (_req: Request, res: Response) => {
     res.json(await reportFor());
   } catch (error) {
     console.error("Report lookup failed:", error);
+    res.status(500).json({ error: "Internal server error." });
+  }
+});
+
+// How many uploaded rows fall on or after the earliest synced date of any
+// account, or null when none do or nothing is synced.
+async function syncedOverlap(
+  payloads: Record<string, string>[],
+  layout: UploadLayout,
+): Promise<{ rows: number; since: string } | null> {
+  const synced = (await nodeStore())
+    .listAccounts()
+    .map((account) => account.earliestSynced)
+    .filter((day): day is string => !!day)
+    .sort();
+  const since = synced[0];
+  const dateField = layout.fields.date;
+  if (!since || !dateField) return null;
+  const rows = payloads.filter((payload) => {
+    const day = normalizeDate(String(payload[dateField] ?? ""));
+    return !!day && day >= since;
+  }).length;
+  return rows ? { rows, since } : null;
+}
+
+// ---- Synced accounts ----
+
+app.get("/api/accounts", async (_req: Request, res: Response) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    res.json({ accounts: (await nodeStore()).listAccounts() });
+  } catch (error) {
+    console.error("Accounts lookup failed:", error instanceof Error ? error.message : "unknown error");
+    res.status(500).json({ error: "Internal server error." });
+  }
+});
+
+// Sets what an account is used for, and how its balance is read. Nothing is
+// fetched here: the next sync brings a newly enabled account's history.
+app.put("/api/accounts/:id", async (req: Request, res: Response) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const change: { role?: "cash" | "card" | "ignored"; owedIsNegative?: boolean; cashIsAvailable?: boolean } = {};
+    if (body.role !== undefined) {
+      if (body.role !== "cash" && body.role !== "card" && body.role !== "ignored") {
+        res.status(400).json({ error: "The role must be cash, card or ignored." });
+        return;
+      }
+      change.role = body.role;
+    }
+    for (const flag of ["owedIsNegative", "cashIsAvailable"] as const) {
+      if (body[flag] === undefined) continue;
+      if (typeof body[flag] !== "boolean") {
+        res.status(400).json({ error: `${flag} must be true or false.` });
+        return;
+      }
+      change[flag] = body[flag];
+    }
+    if (!Object.keys(change).length) {
+      res.status(400).json({ error: "Nothing to change. Send role, owedIsNegative or cashIsAvailable." });
+      return;
+    }
+    const store = await nodeStore();
+    const id = String(req.params.id ?? "");
+    if (!store.setAccount(id, change)) {
+      res.status(404).json({ error: "There is no such account." });
+      return;
+    }
+    res.json({ account: store.listAccounts().find((account) => account.id === id) });
+  } catch (error) {
+    console.error("Account update failed:", error instanceof Error ? error.message : "unknown error");
+    res.status(500).json({ error: "Internal server error." });
+  }
+});
+
+// How the sync is doing. Never includes anything of the SimpleFIN access.
+app.get("/api/sync", async (_req: Request, res: Response) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    const store = await nodeStore();
+    const state = store.syncState();
+    const configured = syncConfigured();
+    res.json({
+      configured,
+      running: syncIsRunning(),
+      lastSuccessAt: state.lastSuccessAt,
+      last: state.last,
+      nextScheduledAt: configured ? nextScheduledSync(store) : null,
+      nextManualAllowedAt: configured ? manualSyncAllowedAt(store) : null,
+    });
+  } catch (error) {
+    console.error("Sync status failed:", error instanceof Error ? error.message : "unknown error");
+    res.status(500).json({ error: "Internal server error." });
+  }
+});
+
+// A first sync can take a while. The request answers when the sync is done,
+// or after this long with "running", and the sync carries on by itself.
+const SYNC_WAIT_MS = 20_000;
+
+app.post("/api/sync", async (_req: Request, res: Response) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    let deps: SyncDeps | null;
+    try {
+      deps = await syncDeps();
+    } catch (error) {
+      // A saved access that cannot be read. The message never repeats it.
+      res.status(503).json({
+        error: error instanceof SimplefinError ? error.message : "Sync is not set up correctly on this server.",
+      });
+      return;
+    }
+    if (!deps) {
+      res.status(503).json({ error: "Sync is not set up on this server." });
+      return;
+    }
+    const pending = runSync(deps, { manual: true });
+    let timer: NodeJS.Timeout | undefined;
+    const waited = new Promise<"waiting">((resolve) => {
+      timer = setTimeout(() => resolve("waiting"), SYNC_WAIT_MS);
+    });
+    const outcome = await Promise.race([pending, waited]);
+    clearTimeout(timer);
+    if (outcome === "waiting") {
+      res.status(202).json({ status: "running" });
+      return;
+    }
+    if (outcome.status === "busy") {
+      res.status(409).json({ error: "A sync is already running." });
+      return;
+    }
+    if (outcome.status === "over-allowance") {
+      res.status(429).json({
+        error: "Today's sync allowance is used up.",
+        nextAllowedAt: outcome.nextAllowedAt,
+      });
+      return;
+    }
+    res.json({ status: "done", run: outcome.run });
+  } catch (error) {
+    console.error("Sync request failed:", error instanceof Error ? error.message : "unknown error");
     res.status(500).json({ error: "Internal server error." });
   }
 });
