@@ -52,6 +52,8 @@ Every 6 hours, at a minute chosen once at random and saved, the server runs a sy
 **6. Windows.**
 A normal sync asks for the period from the last successful sync minus 5 days to now, in one request. The first fetch for an account walks back in 90-day windows until a window returns nothing or 12 months is reached, one account at a time, using the per-account allowance. In practice the banks checked return about 90 days, so the walk ends after one or two windows, and older history comes from CSV uploads.
 
+As built: a normal sync is one request for all accounts. The first fetch asks for the accounts that still need it together, one request per 90-day window, and an account drops out once a window returns nothing for it. Whether an account's first fetch is finished is kept apart from its earliest synced date, so a card with no transactions is not fetched in full again at every sync. Request counts are kept per UTC day, with a budget of 20 of each kind against SimpleFIN's 24.
+
 **7. Posted transactions only.**
 `pending=1` is not sent. A pending transaction's id and amount can change when it posts. Balances from the bank already include what is pending.
 
@@ -61,7 +63,7 @@ A normal sync asks for the period from the last successful sync minus 5 days to 
 For a `cash` account that also holds securities, the alert must use spendable cash, not the account's whole value. Which of `balance` and `available-balance` that is has to be read off the real account before balances are used (task 1.4), and the choice is stored per account.
 
 **9. A payment arriving on a card is `credit-cards`.**
-A positive row on a `card` account whose text reads as a payment is categorized `credit-cards`, the category that already keeps the cash side out of spending. The wording seen on every card so far is `PAYMENT - THANK`, with or without `YOU`. A positive row from a merchant, including a statement credit for a merchant offer, stays a refund. The role of the row's account is passed to the rules, which is the one place the rules learn where a row came from.
+A positive row on a `card` account whose text reads as a payment is categorized `credit-cards`, the category that already keeps the cash side out of spending. The wording seen on every card so far is `PAYMENT - THANK`, with or without `YOU`. A positive row from a merchant, including a statement credit for a merchant offer, stays a refund. As built, the rule keys on that wording and on the row being a credit, without the account's role. That keeps the rules independent of where a row came from, so re-reading stored rows after a rules change gives the same answer.
 
 **9a. Sweeps to and from the core position are `transfers`.**
 `PURCHASE INTO CORE ACCOUNT ...` and `REDEMPTION FROM CORE ACCOUNT ...` rows move cash inside the brokerage account. They are frequent, and without a rule a purchase would be counted as spending and a redemption as a deposit. A rule makes both `transfers` on any account, like the rule for brokerage buys and sells, and it lands before any synced row is categorized.
