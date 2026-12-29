@@ -9,6 +9,7 @@ Knowing what was spent last month does not stop Duane from running short this mo
 - A **monthly plan**: one list of what goes out and comes in every month. Bills, subscriptions, a fixed payment per card, and paydays.
 - The app **suggests** plan items from the ledger's history. Only items the owner has confirmed are counted. The owner sets each card's payment amount.
 - Each confirmed item is marked paid for the month when a matching transaction arrives.
+- A card that cannot be linked to the sync can still have its payment in the plan. Its payment is recognized where it leaves the cash account, and the alert says which cards its card line could not include.
 - A **daily alert**, once each morning, with two lines:
   - how much of the cash is already spoken for until the next payday, as a percentage and as the amount left free;
   - what has been charged to cards this month against what has been paid to them.

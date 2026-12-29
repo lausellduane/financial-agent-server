@@ -13,6 +13,7 @@ See proposal.md for why. What shapes the approach:
   - Errors carry a code: `con.auth` for a bank sign-in that failed, `act.failed` and `act.missingdata` for one account. HTTP 403 means access was revoked, 402 payment required.
   - The Bridge asks for 24 requests a day or fewer, at most 90 days per request, a random minute for scheduled fetches, and about 5 days of overlap between windows. It says data updates about daily and that history length varies by bank.
 - SimpleFIN gives no account type, no minimum payment and no due date, and does not say how a card's balance is signed.
+- The first real check, on 2026-12-29, is recorded in `docs/simplefin-notes.md`. What it settled: cards report money owed as a negative balance; history reaches back about 90 days; no pending transactions were returned; every card payment reads `PAYMENT - THANK`; and the cash account is full of sweeps to and from its core position, which the CSV exports never showed. It also showed that two of the owner's cards cannot be linked for now (one locked at its bank, one whose connector fails), so the plan cannot assume every card is synced.
 
 ## Goals / Non-Goals
 
@@ -49,16 +50,21 @@ Every 6 hours, at a minute chosen once at random and saved, the server runs a sy
 *Instead of* a systemd timer running a script: a second process would write the same database and need its own copy of the model and Access settings.
 
 **6. Windows.**
-A normal sync asks for the period from the last successful sync minus 5 days to now, in one request. The first fetch for an account walks back in 90-day windows until a window returns nothing or 12 months is reached, one account at a time, using the per-account allowance.
+A normal sync asks for the period from the last successful sync minus 5 days to now, in one request. The first fetch for an account walks back in 90-day windows until a window returns nothing or 12 months is reached, one account at a time, using the per-account allowance. In practice the banks checked return about 90 days, so the walk ends after one or two windows, and older history comes from CSV uploads.
 
 **7. Posted transactions only.**
 `pending=1` is not sent. A pending transaction's id and amount can change when it posts. Balances from the bank already include what is pending.
 
 **8. A balance is stored at each sync, as the bank reported it and as an amount owed.**
-`balances` holds account, `balance`, `available`, `balance_date` and the time fetched. Because the sign for cards is not specified, each `card` account has a flag for whether owed is the reported balance or its negative. It is set when the account gets its role, from the sign of the first balance, and the owner can flip it. Tasks include checking it against each real card.
+`balances` holds account, `balance`, `available`, `balance_date` and the time fetched. Because the sign for cards is not specified, each `card` account has a flag for whether owed is the reported balance or its negative. The cards checked all report owed as negative, so that is the default for a new `card` account, and the owner can flip it for one that does not.
+
+For a `cash` account that also holds securities, the alert must use spendable cash, not the account's whole value. Which of `balance` and `available-balance` that is has to be read off the real account before balances are used (task 1.4), and the choice is stored per account.
 
 **9. A payment arriving on a card is `credit-cards`.**
-A positive row on a `card` account whose text reads as a payment is categorized `credit-cards`, the category that already keeps the cash side out of spending. A positive row from a merchant stays a refund. The role of the row's account is passed to the rules, which is the one place the rules learn where a row came from.
+A positive row on a `card` account whose text reads as a payment is categorized `credit-cards`, the category that already keeps the cash side out of spending. The wording seen on every card so far is `PAYMENT - THANK`, with or without `YOU`. A positive row from a merchant, including a statement credit for a merchant offer, stays a refund. The role of the row's account is passed to the rules, which is the one place the rules learn where a row came from.
+
+**9a. Sweeps to and from the core position are `transfers`.**
+`PURCHASE INTO CORE ACCOUNT ...` and `REDEMPTION FROM CORE ACCOUNT ...` rows move cash inside the brokerage account. They are frequent, and without a rule a purchase would be counted as spending and a redemption as a deposit. A rule makes both `transfers` on any account, like the rule for brokerage buys and sells, and it lands before any synced row is categorized.
 
 **10. The credential is an environment setting, claimed by a root command.**
 `SIMPLEFIN_ACCESS_URL` lives in `/etc/finance.env`. `finance-simplefin-claim`, installed by the setup script, asks for the setup token on the terminal without echoing it, claims it, writes the Access URL into that file and restarts the service. It prints neither.
@@ -73,12 +79,14 @@ The fetch module builds the request from the URL's parts and never logs the URL.
 
 ## Risks / Trade-offs
 
-- [A listed bank may not return usable data: Fidelity, American Express, Best Buy by Citibank, Chase and CareCredit are listed, none is tried] → The first task links every account and records what comes back, before anything else is built on it.
+- [A card may never link: the Best Buy card is locked at its bank and the CareCredit connector fails with no clear message] → Sync works with whatever is linked, and an account that appears later is treated as new. `add-monthly-plan-alert` lets a card payment belong to a card that is not synced.
+- [A listed bank may not return usable data: Fidelity, American Express and Chase were tried on 2026-12-29 and returned clean data] → The first task links every account and records what comes back, before anything else is built on it.
 - [A third party holds read access to every account, and SimpleFIN reported a data exposure in May 2026 caused by MX] → Access is read-only, the owner can disable the token at SimpleFIN at any time, and the source is one module that can be replaced.
 - [Uploading a statement that overlaps synced dates doubles those charges] → The upload warns with a count. The ledger starts empty on the new server, so the normal path is sync first, then older history by CSV.
 - [Bank connections stop working until the owner signs in again] → The status names the bank. `add-monthly-plan-alert` puts stale data in the daily message.
 - [The Bridge's guide still describes the deprecated `errors` array] → Read both `errlist` and `errors`.
-- [The card balance sign is unspecified] → Decision 8, with a check per card.
+- [The card balance sign is unspecified] → Decision 8. The cards checked report owed as negative.
+- [The cash account's balance may include its securities, which would overstate cash] → Decision 8 and task 1.4.
 - [A sync bumps the statement version, which drops the saved follow-up question] → Same as an upload today. Only a sync that adds rows bumps it.
 
 ## Migration Plan
@@ -94,4 +102,4 @@ Rollback: remove `SIMPLEFIN_ACCESS_URL` and restart. Sync stops, synced rows sta
 
 ## Open Questions
 
-- How many months of history each bank returns. The first fetch stops by itself when a window is empty, so this needs no decision.
+- Whether the Best Buy card and CareCredit link later. Nothing in this change waits for them.

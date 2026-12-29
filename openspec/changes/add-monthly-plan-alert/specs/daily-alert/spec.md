@@ -51,6 +51,14 @@ The alert SHALL state the total charged to `card` accounts and the total paid to
 - **WHEN** a purchase is refunded on a card this month
 - **THEN** the refund reduces the total charged, and is not counted as paid
 
+#### Scenario: A card that is not synced
+- **WHEN** the plan has a card that is not synced
+- **THEN** the charged and paid totals cover the synced cards only, and the alert names the card it could not include
+
+#### Scenario: No card is synced
+- **WHEN** no `card` account is synced
+- **THEN** the alert leaves out the charged and paid totals and says why
+
 ### Requirement: One alert each morning
 The system SHALL send one alert a day at the configured local time, 8:00 a.m. Eastern unless changed. If the server was not running at that time, it SHALL send that day's alert when it next starts, unless it is already past 8:00 p.m.
 

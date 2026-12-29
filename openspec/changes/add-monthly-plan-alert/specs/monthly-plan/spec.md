@@ -7,15 +7,19 @@ Holds the owner's recurring money in and out for a month (bills, subscriptions, 
 ## ADDED Requirements
 
 ### Requirement: Plan items
-The system SHALL keep a list of plan items. Each item has a name, a kind (`bill`, `subscription`, `card-payment` or `income`), an expected amount, and when in the month it falls. A `card-payment` item belongs to one `card` account.
+The system SHALL keep a list of plan items. Each item has a name, a kind (`bill`, `subscription`, `card-payment` or `income`), an expected amount, and when in the month it falls. A `card-payment` item belongs to one card: a synced `card` account, or a card that is not synced, which the owner names.
 
 #### Scenario: Adding a bill
 - **WHEN** the owner adds a bill with a name, an amount and a day of the month
 - **THEN** it is in the plan as a confirmed item
 
 #### Scenario: A card payment needs its card
-- **WHEN** the owner adds a `card-payment` item without naming a `card` account
-- **THEN** the item is refused with a message saying which card accounts exist
+- **WHEN** the owner adds a `card-payment` item naming neither a `card` account nor a card that is not synced
+- **THEN** the item is refused with a message saying which card accounts exist and that a card that is not synced can be named
+
+#### Scenario: A card that could not be linked
+- **WHEN** the owner adds a `card-payment` item for a card that is not synced, with the card's name and how its payment reads where it leaves the cash account
+- **THEN** it is in the plan as a confirmed item, marked as not synced
 
 #### Scenario: One payment per card
 - **WHEN** the owner adds a second `card-payment` item for a card that already has one
@@ -66,6 +70,10 @@ A suggested item SHALL NOT be used by any calculation until the owner confirms i
 - **WHEN** suggestions are made
 - **THEN** no `card-payment` item is suggested with an amount, and each `card` account without one is listed as needing a payment amount from the owner
 
+#### Scenario: Payments to a card that is not synced
+- **WHEN** the cash account shows card payments in at least two of the last three months that arrive on no synced card
+- **THEN** that card is listed as a card that is not synced and needs a payment amount, with how its payment reads and the dates it was seen, and no amount is suggested
+
 ### Requirement: Items are marked paid by matching transactions
 For each month, a confirmed item SHALL be marked paid when a transaction arrives that matches its merchant and falls within the item's window for that month. The amount actually paid SHALL be recorded.
 
@@ -84,6 +92,14 @@ For each month, a confirmed item SHALL be marked paid when a transaction arrives
 #### Scenario: Part of a card payment is made
 - **WHEN** payments to a card in a month add up to less than the item's amount
 - **THEN** the item stays unpaid and shows how much is still due
+
+#### Scenario: A payment to a card that is not synced
+- **WHEN** payments leaving the cash account that read as the item's card add up, in a month, to at least the item's amount
+- **THEN** that card's item is marked paid for the month
+
+#### Scenario: A card is linked later
+- **WHEN** a card that was not synced becomes a synced `card` account and the owner points its item at that account
+- **THEN** from then on the item is marked paid by payments arriving on the card, and earlier months stay as recorded
 
 #### Scenario: One transaction, one item
 - **WHEN** two items could both match the same transaction
