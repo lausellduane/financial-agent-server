@@ -26,7 +26,7 @@
 
 - [x] 5.1 Add `alert.ts` with `buildAlert(inputs, today)` as a pure function returning the text, the private-mode text and the figures behind them. Verify with tests for every scenario under "Cash spoken for", "The horizon is the next payday" and "Card movement this month", using the exact figures in the spec
 - [x] 5.2 Add the cannot-be-trusted cases: stale sync, failed connection, missing balance, no plan, a card with no payment. Verify with tests for each scenario under "The alert says when it cannot be trusted"
-- [ ] 5.3 Show the owner three sample alerts built from invented figures (covered, short, stale) and agree the wording before delivery is built. Verify by the owner's reply
+- [x] 5.3 Show the owner three sample alerts built from invented figures (covered, short, stale) and agree the wording before delivery is built. Verify by the owner's reply
 - [x] 5.4 Limit the charged and paid totals to synced cards, name each card left out, and leave the line out when no card is synced. Verify with tests for the scenarios "A card that is not synced" and "No card is synced"
 
 ## 6. Delivery and timing
