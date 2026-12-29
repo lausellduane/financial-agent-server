@@ -1,10 +1,12 @@
 # OpenSpec
 
-Specs and change proposals for this repo.
+Plans for changes to this repo, written before the code.
 
-- `changes/<change-id>/`: proposed changes (proposal.md, design.md, tasks.md, specs/). A change counts as approved once Duane approves it and it is merged here.
-- `specs/`: current accepted specs, filled in as changes are archived.
+- `changes/<change-id>/`: a proposed change, with `proposal.md`, `design.md`, `tasks.md` and `specs/`.
+- `specs/`: what the app is agreed to do, filled in as changes are archived.
 
-The end-to-end workflow (explore, interview, propose, apply, archive) is in [`docs/openspec-workflow.md`](../docs/openspec-workflow.md). Merging an approved change folder to `master` is the green light for apply; a workflow then starts Claude so you do not have to write an `@claude` comment.
+A change is approved when Duane merges the pull request that adds its folder. It is then built from its `tasks.md`, in a Claude Code session, and opened as a pull request of its own.
 
-The local builder only works from approved changes on `master`.
+Small fixes do not need a change folder.
+
+The folders are made and checked with the OpenSpec CLI (`openspec new change`, `openspec validate --strict`), version 2.
