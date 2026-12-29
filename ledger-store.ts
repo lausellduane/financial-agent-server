@@ -1,4 +1,6 @@
 import { CATEGORIES } from "./categories.js";
+import type { PlanBasis, PlanItem, PlanItemFields, PlanKind, PlanState, PlanStatus } from "./plan.js";
+import { parsePlanSchedule } from "./plan-schedule.js";
 import {
   dedupeKeys,
   freshByCopy,
@@ -134,11 +136,14 @@ export const SYNCED_LAYOUT: UploadLayout = {
 // header-only text column.
 // 004 adds synced accounts, their balances, sync runs, and which account a
 // row came from.
+// 005 adds the monthly plan, each month's status, and the daily alert's
+// record and settings. It changes no existing row.
 export const LEDGER_MIGRATIONS = [
   "001_category_and_query_intent",
   "002_append_dedupe_key",
   "003_upload_layout_header_key",
   "004_accounts_and_sync",
+  "005_plan_and_alerts",
 ];
 export const LEDGER_MIGRATION: string = LEDGER_MIGRATIONS[LEDGER_MIGRATIONS.length - 1] ?? "";
 
@@ -148,6 +153,41 @@ const ALLOWED = new Set<string>([...CATEGORIES, "unknown"]);
 
 function isRole(value: string | null): value is AccountRole {
   return value === "cash" || value === "card" || value === "ignored";
+}
+
+const PLAN_ITEM_COLUMNS =
+  "id, name, kind, amount_cents, schedule, match, state, account_id, basis, created_at, updated_at, removed_at";
+const PLAN_STATUS_COLUMNS =
+  "item_id, month, paid_cents, expected_cents, transaction_id, paid_on, manual, updated_at";
+
+type PlanItemRow = {
+  id: number;
+  name: string;
+  kind: string;
+  amount_cents: number;
+  schedule: string;
+  match: string;
+  state: string;
+  account_id: string | null;
+  basis: string | null;
+  created_at: string;
+  updated_at: string;
+  removed_at: string | null;
+};
+
+type PlanStatusRow = {
+  item_id: number;
+  month: string;
+  paid_cents: number;
+  expected_cents: number;
+  transaction_id: number | null;
+  paid_on: string | null;
+  manual: string | null;
+  updated_at: string;
+};
+
+function isPlanKind(value: string): value is PlanKind {
+  return value === "bill" || value === "subscription" || value === "card-payment" || value === "income";
 }
 
 function storedCategory(value: string): string {
@@ -236,6 +276,62 @@ export function applyLedgerMigrations(sql: Sql): void {
       added INTEGER NOT NULL DEFAULT 0,
       problems TEXT NOT NULL DEFAULT '[]',
       manual INTEGER NOT NULL DEFAULT 0
+    )
+  `);
+  sql.all(`
+    CREATE TABLE IF NOT EXISTS plan_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      amount_cents INTEGER NOT NULL,
+      schedule TEXT NOT NULL,
+      match TEXT NOT NULL DEFAULT '',
+      state TEXT NOT NULL,
+      account_id TEXT,
+      basis TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      removed_at TEXT
+    )
+  `);
+  // One row per item and month. Nothing rewrites an earlier month, so it
+  // stays as recorded when its item is edited or removed.
+  sql.all(`
+    CREATE TABLE IF NOT EXISTS plan_status (
+      item_id INTEGER NOT NULL,
+      month TEXT NOT NULL,
+      paid_cents INTEGER NOT NULL DEFAULT 0,
+      expected_cents INTEGER NOT NULL,
+      transaction_id INTEGER,
+      paid_on TEXT,
+      manual TEXT,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (item_id, month)
+    )
+  `);
+  sql.all(`
+    CREATE TABLE IF NOT EXISTS plan_dismissed (
+      kind TEXT NOT NULL,
+      merchant TEXT NOT NULL,
+      dismissed_at TEXT NOT NULL,
+      PRIMARY KEY (kind, merchant)
+    )
+  `);
+  // The day is recorded before the alert is published, so a restart cannot
+  // send it twice.
+  sql.all(`
+    CREATE TABLE IF NOT EXISTS alerts_sent (
+      day TEXT PRIMARY KEY,
+      recorded_at TEXT NOT NULL,
+      delivered_at TEXT,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT
+    )
+  `);
+  sql.all(`
+    CREATE TABLE IF NOT EXISTS alert_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
     )
   `);
   sql.all(`
@@ -521,6 +617,9 @@ export class LedgerStore {
       this.sql.all("DELETE FROM balances");
       this.sql.all("UPDATE accounts SET upload_id = NULL, earliest_synced = NULL");
       this.sql.all("DELETE FROM ledger_meta WHERE key LIKE 'first_fetch:%'");
+      // The plan is the owner's and stays, with what each month recorded. Only
+      // the link to a row that no longer exists goes.
+      this.sql.all("UPDATE plan_status SET transaction_id = NULL");
       this.sql.all(
         "DELETE FROM ledger_meta WHERE key IN ('intent', 'intent_version', 'uploaded_at', 'start_date', 'end_date', 'category_rules_version')",
       );
@@ -944,6 +1043,211 @@ export class LedgerStore {
           : null,
         lastSuccessAt: success?.finished_at ?? null,
       };
+    });
+  }
+
+  // ---- The monthly plan ----
+
+  private readPlanItem(row: PlanItemRow): PlanItem | null {
+    let schedule: ReturnType<typeof parsePlanSchedule> = null;
+    let basis: PlanBasis | null = null;
+    try {
+      schedule = parsePlanSchedule(JSON.parse(row.schedule));
+      const parsed: unknown = row.basis ? JSON.parse(row.basis) : null;
+      if (Array.isArray(parsed)) basis = parsed as PlanBasis;
+    } catch {
+      return null;
+    }
+    if (!schedule || !isPlanKind(row.kind)) return null;
+    return {
+      id: Number(row.id),
+      name: row.name,
+      kind: row.kind,
+      amountCents: Number(row.amount_cents),
+      schedule,
+      match: row.match,
+      state: row.state === "suggested" || row.state === "dismissed" ? row.state : "confirmed",
+      accountId: row.account_id || null,
+      basis,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      removedAt: row.removed_at || null,
+    };
+  }
+
+  planItem(id: number): PlanItem | null {
+    const row = this.sql.all<PlanItemRow>(`SELECT ${PLAN_ITEM_COLUMNS} FROM plan_items WHERE id = ?`, id)[0];
+    return row ? this.readPlanItem(row) : null;
+  }
+
+  // The plan in the order it was written. Removed items are left out unless
+  // asked for; an earlier month's status still names them by id.
+  listPlanItems(options: { includeRemoved?: boolean } = {}): PlanItem[] {
+    const rows = this.sql.all<PlanItemRow>(
+      `SELECT ${PLAN_ITEM_COLUMNS} FROM plan_items ${
+        options.includeRemoved ? "" : "WHERE removed_at IS NULL"
+      } ORDER BY id`,
+    );
+    return rows.flatMap((row) => this.readPlanItem(row) ?? []);
+  }
+
+  // Stores an item as given. The rules for what an item may be are in
+  // checkPlanItem (plan.ts); callers run it first.
+  addPlanItem(
+    fields: PlanItemFields,
+    options: { state?: PlanState; basis?: PlanBasis | null; at?: string } = {},
+  ): PlanItem {
+    const at = options.at ?? new Date().toISOString();
+    const row = this.sql.all<{ id: number }>(
+      `INSERT INTO plan_items (name, kind, amount_cents, schedule, match, state, account_id, basis, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      fields.name,
+      fields.kind,
+      fields.amountCents,
+      JSON.stringify(fields.schedule),
+      fields.match,
+      options.state ?? "confirmed",
+      fields.accountId,
+      options.basis ? JSON.stringify(options.basis) : null,
+      at,
+      at,
+    )[0];
+    const item = row ? this.planItem(Number(row.id)) : null;
+    if (!item) throw new Error("plan item insert failed");
+    return item;
+  }
+
+  // Replaces an item's fields, and its state when one is given. Null when
+  // there is no such item or it was removed. No month's status is touched: the
+  // new amount is what this month and later ones are measured against.
+  updatePlanItem(
+    id: number,
+    fields: PlanItemFields,
+    options: { state?: PlanState; at?: string } = {},
+  ): PlanItem | null {
+    return this.sql.transaction(() => {
+      const current = this.planItem(id);
+      if (!current || current.removedAt) return null;
+      this.sql.all(
+        `UPDATE plan_items
+            SET name = ?, kind = ?, amount_cents = ?, schedule = ?, match = ?, state = ?, account_id = ?, updated_at = ?
+          WHERE id = ?`,
+        fields.name,
+        fields.kind,
+        fields.amountCents,
+        JSON.stringify(fields.schedule),
+        fields.match,
+        options.state ?? current.state,
+        fields.accountId,
+        options.at ?? new Date().toISOString(),
+        id,
+      );
+      return this.planItem(id);
+    });
+  }
+
+  // Takes an item out of the plan. Its row and every month's status stay, so
+  // earlier months still show what was paid.
+  removePlanItem(id: number, at: string = new Date().toISOString()): boolean {
+    return this.sql.transaction(() => {
+      const current = this.planItem(id);
+      if (!current || current.removedAt) return false;
+      this.sql.all("UPDATE plan_items SET removed_at = ?, updated_at = ? WHERE id = ?", at, at, id);
+      return true;
+    });
+  }
+
+  private readPlanStatus(row: PlanStatusRow): PlanStatus {
+    return {
+      itemId: Number(row.item_id),
+      month: row.month,
+      paidCents: Number(row.paid_cents),
+      expectedCents: Number(row.expected_cents),
+      transactionId: row.transaction_id === null ? null : Number(row.transaction_id),
+      paidOn: row.paid_on || null,
+      manual: row.manual === "paid" || row.manual === "skipped" ? row.manual : null,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  // One month's status, for every item that has any, removed items included.
+  planStatus(month: string): PlanStatus[] {
+    return this.sql
+      .all<PlanStatusRow>(
+        `SELECT ${PLAN_STATUS_COLUMNS} FROM plan_status WHERE month = ? ORDER BY item_id`,
+        month,
+      )
+      .map((row) => this.readPlanStatus(row));
+  }
+
+  planStatusFor(itemId: number, month: string): PlanStatus | null {
+    const row = this.sql.all<PlanStatusRow>(
+      `SELECT ${PLAN_STATUS_COLUMNS} FROM plan_status WHERE item_id = ? AND month = ?`,
+      itemId,
+      month,
+    )[0];
+    return row ? this.readPlanStatus(row) : null;
+  }
+
+  // Records what transactions paid toward an item in a month, with the item's
+  // expected amount as it is now. Returns false, writing nothing, when there
+  // is no such item, it was removed, or the owner set the month by hand.
+  recordPlanPayment(
+    itemId: number,
+    month: string,
+    payment: { paidCents: number; transactionId: number | null; paidOn: string | null },
+    at: string = new Date().toISOString(),
+  ): boolean {
+    return this.sql.transaction(() => {
+      const item = this.planItem(itemId);
+      if (!item || item.removedAt) return false;
+      if (this.planStatusFor(itemId, month)?.manual) return false;
+      this.sql.all(
+        `INSERT INTO plan_status (item_id, month, paid_cents, expected_cents, transaction_id, paid_on, manual, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
+         ON CONFLICT(item_id, month) DO UPDATE SET
+           paid_cents = excluded.paid_cents,
+           expected_cents = excluded.expected_cents,
+           transaction_id = excluded.transaction_id,
+           paid_on = excluded.paid_on,
+           updated_at = excluded.updated_at`,
+        itemId,
+        month,
+        payment.paidCents,
+        item.amountCents,
+        payment.transactionId,
+        payment.paidOn,
+        at,
+      );
+      return true;
+    });
+  }
+
+  // The owner marks a month paid or skipped by hand, or (null) takes that
+  // back. What transactions paid is kept either way. Returns false when there
+  // is no such item or it was removed.
+  setPlanManual(
+    itemId: number,
+    month: string,
+    manual: "paid" | "skipped" | null,
+    at: string = new Date().toISOString(),
+  ): boolean {
+    return this.sql.transaction(() => {
+      const item = this.planItem(itemId);
+      if (!item || item.removedAt) return false;
+      this.sql.all(
+        `INSERT INTO plan_status (item_id, month, paid_cents, expected_cents, manual, updated_at)
+         VALUES (?, ?, 0, ?, ?, ?)
+         ON CONFLICT(item_id, month) DO UPDATE SET
+           manual = excluded.manual,
+           updated_at = excluded.updated_at`,
+        itemId,
+        month,
+        item.amountCents,
+        manual,
+        at,
+      );
+      return true;
     });
   }
 }

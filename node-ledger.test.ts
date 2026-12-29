@@ -143,7 +143,7 @@ test("a ledger from before sync migrates with its rows unchanged", async () => {
     assert.deepEqual(loaded.records[0]?.payload, rows[0]);
     assert.equal(loaded.records[0]?.category, "dining");
     assert.equal(loaded.records[0]?.accountId, null);
-    assert.equal(ledger.store.migrate().migration, "004_accounts_and_sync");
+    assert.equal(ledger.store.migrate().migration, "005_plan_and_alerts");
     assert.deepEqual(ledger.store.listAccounts(), []);
     assert.deepEqual(ledger.store.syncState(), { last: null, lastSuccessAt: null });
     // An upload still works, and still skips the row it already holds.
@@ -366,5 +366,174 @@ test("sync runs are remembered, with the last success kept apart from the last a
       { code: "revoked", message: "Access was revoked", institution: null, account: null },
     ]);
     second.close();
+  });
+});
+
+test("a ledger from before the plan migrates with its rows, accounts and sync runs unchanged", async () => {
+  await withFile(async (file) => {
+    const first = await openNodeLedger(file);
+    first.store.noteAccounts([CASH]);
+    first.store.setAccount("ACT-cash", { role: "cash" });
+    first.store.appendSynced("ACT-cash", [synced("T1", "2026-12-01", "CHIPOTLE", "-10.00")], {
+      balanceCents: 5000,
+      availableCents: 4000,
+      balanceDate: "2026-12-01T12:00:00.000Z",
+    });
+    first.store.append(stored(rows), undefined, "rules-1", 100, uploadLayout(rows));
+    const before = {
+      loaded: first.store.load(),
+      accounts: first.store.listAccounts(),
+      sync: first.store.syncState(),
+    };
+    first.close();
+
+    // Take the file back to how migration 004 left it.
+    const { DatabaseSync } = await import("node:sqlite");
+    const old = new DatabaseSync(file);
+    old.exec(`
+      DROP TABLE plan_items; DROP TABLE plan_status; DROP TABLE plan_dismissed;
+      DROP TABLE alerts_sent; DROP TABLE alert_settings;
+      DELETE FROM schema_migrations WHERE name = '005_plan_and_alerts';
+    `);
+    old.close();
+
+    const second = await openNodeLedger(file);
+    assert.equal(second.store.migrate().migration, "005_plan_and_alerts");
+    assert.deepEqual(second.store.load(), before.loaded);
+    assert.deepEqual(second.store.listAccounts(), before.accounts);
+    assert.deepEqual(second.store.syncState(), before.sync);
+    assert.deepEqual(second.store.listPlanItems(), []);
+    assert.deepEqual(second.store.planStatus("2026-12"), []);
+    second.close();
+  });
+});
+
+const ELECTRIC = {
+  name: "Electric",
+  kind: "bill" as const,
+  amountCents: 12_000,
+  schedule: { type: "monthly" as const, days: [12] },
+  match: "DUKE ENERGY",
+  accountId: null,
+};
+
+test("plan items are added, listed, edited and kept across a restart", async () => {
+  await withFile(async (file) => {
+    const first = await openNodeLedger(file);
+    const at = "2026-12-29T00:00:00.000Z";
+    const bill = first.store.addPlanItem(ELECTRIC, { at });
+    assert.deepEqual(bill, {
+      id: 1,
+      ...ELECTRIC,
+      state: "confirmed",
+      basis: null,
+      createdAt: at,
+      updatedAt: at,
+      removedAt: null,
+    });
+    const pay = first.store.addPlanItem(
+      { name: "Pay", kind: "income", amountCents: 250_000, schedule: { type: "biweekly", anchor: "2026-12-04" }, match: "PAYROLL", accountId: null },
+      { state: "suggested", basis: [{ date: "2026-11-20", amountCents: 250_000 }], at },
+    );
+    assert.equal(pay.state, "suggested");
+    assert.deepEqual(pay.basis, [{ date: "2026-11-20", amountCents: 250_000 }]);
+    first.close();
+
+    const second = await openNodeLedger(file);
+    assert.deepEqual(second.store.listPlanItems().map((item) => [item.id, item.name, item.state]), [
+      [1, "Electric", "confirmed"],
+      [2, "Pay", "suggested"],
+    ]);
+    const later = "2026-12-30T00:00:00.000Z";
+    const edited = second.store.updatePlanItem(2, { ...pay, amountCents: 260_000 }, { state: "confirmed", at: later });
+    assert.equal(edited?.amountCents, 260_000);
+    assert.equal(edited?.state, "confirmed");
+    assert.equal(edited?.createdAt, at);
+    assert.equal(edited?.updatedAt, later);
+    assert.deepEqual(edited?.schedule, { type: "biweekly", anchor: "2026-12-04" });
+    assert.equal(second.store.updatePlanItem(9, ELECTRIC), null);
+    second.close();
+  });
+});
+
+test("editing or removing an item leaves earlier months as recorded", async () => {
+  await withFile(async (file) => {
+    const { store, close } = await openNodeLedger(file);
+    const item = store.addPlanItem(ELECTRIC);
+    assert.equal(
+      store.recordPlanPayment(item.id, "2026-11", { paidCents: 14_100, transactionId: 7, paidOn: "2026-11-13" }, "2026-11-13T10:00:00.000Z"),
+      true,
+    );
+    const november = store.planStatusFor(item.id, "2026-11");
+    assert.deepEqual(november, {
+      itemId: item.id,
+      month: "2026-11",
+      paidCents: 14_100,
+      expectedCents: 12_000,
+      transactionId: 7,
+      paidOn: "2026-11-13",
+      manual: null,
+      updatedAt: "2026-11-13T10:00:00.000Z",
+    });
+
+    // Raising the amount changes what December is measured against, not November.
+    store.updatePlanItem(item.id, { ...ELECTRIC, amountCents: 15_000 });
+    assert.deepEqual(store.planStatusFor(item.id, "2026-11"), november);
+    store.recordPlanPayment(item.id, "2026-12", { paidCents: 0, transactionId: null, paidOn: null });
+    assert.equal(store.planStatusFor(item.id, "2026-12")?.expectedCents, 15_000);
+
+    assert.equal(store.removePlanItem(item.id), true);
+    assert.deepEqual(store.listPlanItems(), []);
+    assert.equal(store.listPlanItems({ includeRemoved: true })[0]?.name, "Electric");
+    assert.deepEqual(store.planStatus("2026-11"), [november]);
+    // A removed item takes no more edits, payments or marks.
+    assert.equal(store.removePlanItem(item.id), false);
+    assert.equal(store.updatePlanItem(item.id, ELECTRIC), null);
+    assert.equal(store.recordPlanPayment(item.id, "2027-01", { paidCents: 1, transactionId: null, paidOn: null }), false);
+    assert.equal(store.setPlanManual(item.id, "2027-01", "paid"), false);
+    assert.deepEqual(store.planStatus("2027-01"), []);
+    close();
+  });
+});
+
+test("a month marked by hand is not overwritten by a payment, and the mark can be taken back", async () => {
+  await withFile(async (file) => {
+    const { store, close } = await openNodeLedger(file);
+    const item = store.addPlanItem(ELECTRIC);
+    assert.equal(store.setPlanManual(item.id, "2026-12", "skipped"), true);
+    assert.equal(store.planStatusFor(item.id, "2026-12")?.manual, "skipped");
+    assert.equal(
+      store.recordPlanPayment(item.id, "2026-12", { paidCents: 12_000, transactionId: 3, paidOn: "2026-12-12" }),
+      false,
+    );
+    assert.equal(store.planStatusFor(item.id, "2026-12")?.paidCents, 0);
+    // Marking paid after a payment was recorded keeps the payment.
+    store.recordPlanPayment(item.id, "2027-01", { paidCents: 5_000, transactionId: 4, paidOn: "2027-01-12" });
+    store.setPlanManual(item.id, "2027-01", "paid");
+    assert.deepEqual(
+      [store.planStatusFor(item.id, "2027-01")?.manual, store.planStatusFor(item.id, "2027-01")?.paidCents],
+      ["paid", 5_000],
+    );
+    store.setPlanManual(item.id, "2027-01", null);
+    assert.equal(store.planStatusFor(item.id, "2027-01")?.manual, null);
+    assert.equal(store.recordPlanPayment(item.id, "2027-01", { paidCents: 12_000, transactionId: 5, paidOn: "2027-01-14" }), true);
+    assert.equal(store.setPlanManual(99, "2027-01", "paid"), false);
+    close();
+  });
+});
+
+test("clearing the ledger keeps the plan and what each month recorded", async () => {
+  await withFile(async (file) => {
+    const { store, close } = await openNodeLedger(file);
+    const item = store.addPlanItem(ELECTRIC);
+    store.recordPlanPayment(item.id, "2026-11", { paidCents: 14_100, transactionId: 7, paidOn: "2026-11-13" });
+    store.clear();
+    assert.equal(store.listPlanItems().length, 1);
+    const status = store.planStatusFor(item.id, "2026-11");
+    assert.equal(status?.paidCents, 14_100);
+    assert.equal(status?.paidOn, "2026-11-13");
+    // The row that paid it is gone with the rest.
+    assert.equal(status?.transactionId, null);
+    close();
   });
 });
