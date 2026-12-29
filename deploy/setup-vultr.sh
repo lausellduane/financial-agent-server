@@ -375,7 +375,21 @@ cd "$code"
 printf '%s' "\$access" | sudo -u "$RUN_AS" -H node --import tsx scripts/simplefin-check.ts "\$@"
 CHECK
 chmod 755 "/usr/local/bin/$NAME-simplefin-check"
-note "$NAME-simplefin-claim and $NAME-simplefin-check"
+cat > "/usr/local/bin/$NAME-accounts" <<ACCOUNTS
+#!/usr/bin/env bash
+# Written by financial-agent-server's deploy/setup-vultr.sh.
+# Lists the synced accounts, and sets what each is used for. Shows no amounts.
+#   $NAME-accounts                      the accounts, numbered
+#   $NAME-accounts set 2 card           account 2 is a card
+#   $NAME-accounts set 3 ignored        store nothing from account 3
+# Roles are cash, card and ignored. Run as root.
+set -euo pipefail
+[[ \$EUID -eq 0 ]] || { echo "Run this as root." >&2; exit 1; }
+cd "$code"
+sudo -u "$RUN_AS" -H env LEDGER_DB="$data/ledger.db" node --import tsx scripts/accounts.ts "\$@"
+ACCOUNTS
+chmod 755 "/usr/local/bin/$NAME-accounts"
+note "$NAME-simplefin-claim, $NAME-simplefin-check and $NAME-accounts"
 
 say "Done"
 note "The app:       https://$DOMAIN"

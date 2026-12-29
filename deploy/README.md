@@ -121,7 +121,34 @@ ssh root@SERVER_IP finance-simplefin-check
 
 `finance-simplefin-check --history` also says how far back each account goes. Each run uses a few of SimpleFIN's 24 requests a day.
 
-To end the server's access, disable the token on SimpleFIN's site. To replace it, make a new setup token and run the claim again.
+6. Say what each account is used for. The server syncs four times a day, and its first sync lists the accounts. Until an account has a role, nothing of it is stored.
+
+```bash
+ssh root@SERVER_IP finance-accounts
+```
+
+```bash
+ssh root@SERVER_IP finance-accounts set 1 cash
+```
+
+The number is the one the list shows. The roles are:
+
+| Role | For | What is stored |
+| --- | --- | --- |
+| `cash` | The account bills and card payments are paid from | Its transactions, and its spendable cash |
+| `card` | A credit card | Its transactions, and what is owed |
+| `ignored` | Anything else, such as a retirement account | Nothing |
+
+The next sync after a role is set brings that account's history, about 90 days of it. Older months can still be uploaded as CSV files; an upload that overlaps synced dates goes through with a warning.
+
+The app does the same through `PUT /api/accounts/:id`. `docs/account-sync.md` describes the routes.
+
+### Stopping or replacing the access
+
+- **To stop the server reading your accounts**, disable the token on SimpleFIN's site. The next sync fails with "revoked", and nothing more is fetched. What is already stored stays.
+- **To remove it from the server as well**, empty the `SIMPLEFIN_ACCESS_URL=` line in `/etc/finance.env` and run `systemctl restart finance`. Sync then does nothing, and uploads work as before.
+- **To replace it**, make a new setup token on SimpleFIN's site and run `finance-simplefin-claim` again.
+- **To drop one bank**, remove its connection on SimpleFIN's site, or set its accounts to `ignored`.
 
 ## Day to day
 
@@ -129,6 +156,8 @@ To end the server's access, disable the token on SimpleFIN's site. To replace it
 | --- | --- |
 | `ssh root@SERVER_IP finance-deploy` | Updates the server from GitHub and restarts it (takes a copy of the ledger first) |
 | `ssh root@SERVER_IP finance-backup` | Copies the ledger now |
+| `ssh root@SERVER_IP finance-accounts` | The synced accounts and their roles |
+| `ssh root@SERVER_IP finance-simplefin-check` | What the banks return, with no amounts |
 | `ssh root@SERVER_IP 'journalctl -u finance -n 50 --no-pager'` | The latest log lines |
 | `ssh root@SERVER_IP 'systemctl status finance --no-pager'` | Whether it is running, and its memory |
 
