@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { categorizeNarrative, isSecurityTrade } from "./categories.ts";
+import { categorizeNarrative, isCardFinanceCharge, isCoreSweep, isSecurityTrade } from "./categories.ts";
 import { MAX_LEDGER_ROWS } from "./constants.ts";
 import { parseCsv } from "./server.ts";
 import {
@@ -169,4 +169,33 @@ test("car loan and lease payments are car-payment, and look-alikes are not", () 
   assert.equal(paid("CAPITAL ONE AUTOPAY"), "credit-cards");
   assert.equal(paid("ALLY BANK TRANSFER"), "transfers");
   assert.equal(paid("DIRECT DEBIT PLANET HOME LENDING MTG PMT"), "housing/mortgage");
+});
+
+test("sweeps to and from a brokerage core position are transfers", () => {
+  const into = "PURCHASE INTO CORE ACCOUNT FDIC INSURED DEPOSIT AT WELLS FARGO BK NOT COVERED BY SIPC (QPIQQ) MORNING TRADE (Cash)";
+  const from = "REDEMPTION FROM CORE ACCOUNT FDIC INSURED DEPOSIT AT WELLS FARGO BK NOT COVERED BY SIPC (QPIQQ) (Cash)";
+  assert.equal(isCoreSweep(into), true);
+  assert.equal(isCoreSweep(from), true);
+  assert.equal(isCoreSweep("Redemption from core account fund (Cash)"), true);
+  // Not spending and not a deposit, on a signed feed and an unsigned file.
+  assert.equal(categorizeNarrative(into, -50000, true), "transfers");
+  assert.equal(categorizeNarrative(from, 50000, true), "transfers");
+  assert.equal(categorizeNarrative(into, 50000, false), "transfers");
+  // Money the swept cash earns is still income, though it names the same bank.
+  const interest = "INTEREST EARNED FDIC INSURED DEPOSIT AT WELLS FARGO BK NOT COVERED BY SIPC (QPIQQ) (Cash)";
+  assert.equal(isCoreSweep(interest), false);
+  assert.equal(categorizeNarrative(interest, 216, true), "income");
+  // The words must open the line.
+  assert.equal(isCoreSweep("DEBIT CARD PURCHASE INTO CORE ACCOUNT GYM"), false);
+});
+
+test("card interest and fees are spending under other, by rule", () => {
+  for (const text of ["INTEREST CHARGE ON PURCHASES", "Interest Charged", "LATE FEE", "ANNUAL MEMBERSHIP FEE", "RETURNED PAYMENT FEE"]) {
+    assert.equal(isCardFinanceCharge(text), true, text);
+    assert.equal(categorizeNarrative(text, -3900, true), "other", text);
+  }
+  // Interest earned is income, and a fee rebate is a transfer, as before.
+  assert.equal(isCardFinanceCharge("INTEREST EARNED FDIC INSURED DEPOSIT"), false);
+  assert.equal(categorizeNarrative("ADJUST FEE CHARGED ATM FEE REBATE (Cash)", 300, true), "transfers");
+  assert.equal(isCardFinanceCharge("DEBIT CARD PURCHASE LATE FEE RECORDS"), false);
 });

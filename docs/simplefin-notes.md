@@ -27,7 +27,8 @@ No problems were reported by SimpleFIN for the accounts that did come back.
 - **Cards report money owed as a negative balance.** Both cards with a balance did. The amount owed is the balance with its sign flipped.
 - A card with nothing owed reports zero.
 - The cash account reports a positive balance.
-- **Open:** the cash account holds securities as well as cash. Whether `balance` is cash only or the whole account's value, and which of `balance` and `available-balance` is the spendable cash, is not known yet. The daily alert needs the cash figure, so this must be settled before balances are used.
+- **The cash account's two figures differ.** It holds securities as well as cash. `balance` is the whole account's value and `available-balance` is the spendable cash, about a third of it when checked. The owner confirmed this against the bank's site on 2026-12-29. **The alert uses the available balance.**
+- **Cards report an available balance of zero**, so that field means nothing on a card and is ignored there.
 
 ## History
 
@@ -47,11 +48,18 @@ Descriptions are in the bank's own wording and mixed case. On the cash account e
 - **Sweeps to and from the core position.** `PURCHASE INTO CORE ACCOUNT ...` and `REDEMPTION FROM CORE ACCOUNT ...` move cash between the account's uninvested cash and its bank sweep. They are frequent and are not in the CSV exports the rules were written for. Today's rules read a redemption as `money-in` and leave a purchase for the model, which would count it as spending. **They need a rule that makes both `transfers`**, in the same way as brokerage buys and sells.
 - Brokerage buys and sells, dividends, interest, payroll, fee rebates and transfers to and from a payment app all read as they do in the CSV exports, apart from the trailing marker, and today's rules categorize them correctly.
 
+## How common each kind of row is
+
+From the second check, over about 25 days:
+
+- On the cash account, 31 of 107 rows were sweeps: 26 of the 34 money-in rows and 5 of the 73 money-out rows. The rest of the money out was debit card purchases and direct debits, with one cash advance. Card payments to other banks are among the direct debits.
+- On a card, money out was purchases plus two rows from the issuer itself: an interest charge and a fee. They add to the balance, so they count as charged. A rule files them under `other`.
+
 ## What this changes in the plan
 
 - The first fetch reaches back about 90 days, not twelve months.
 - Card balances need their sign flipped. The per-account flag in the design covers it, and its default for a card should be "negative means owed".
 - Core sweeps need a transfers rule before any synced row is categorized.
 - The card payment rule can key on `PAYMENT - THANK`.
-- The cash figure for the alert needs the open balance question answered.
+- The cash figure for the alert is the available balance, which is the default for a cash account.
 - Two cards are not linked, and one may never be. The sync treats an account that appears later as new, and the monthly plan lets a card payment belong to a card that is not synced.

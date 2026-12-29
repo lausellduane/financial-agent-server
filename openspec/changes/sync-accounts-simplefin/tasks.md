@@ -5,14 +5,14 @@
 - [x] 1.1 With the owner: subscribe to SimpleFIN Bridge, link the banks that will link, and claim a token on the server. Verify that every linked account is listed by the check command. Done 2026-12-29: Fidelity, American Express and Chase are linked. The Best Buy card (locked at its bank) and CareCredit (connector fails) are not, and nothing below waits for them
 - [x] 1.2 Fetch 30 days for each account and record in `docs/simplefin-notes.md`, with amounts and descriptions removed: which fields each bank fills, the sign of each card's balance, how a card payment and a refund read, and how far back history goes. Verify the notes cover every linked institution and say which are not linked
 - [x] 1.3 If any bank returns nothing usable, stop and report to the owner before building further. Verify by the notes from 1.2. Reported 2026-12-29; the owner chose to go on with the two cards unlinked
-- [ ] 1.4 With the owner: settle which of `balance` and `available-balance` is the cash account's spendable cash, by comparing the share the check command prints with the cash shown on the bank's site. Record the answer in `docs/simplefin-notes.md`. Verify by the owner's confirmation
+- [x] 1.4 With the owner: settle which of `balance` and `available-balance` is the cash account's spendable cash, by comparing the share the check command prints with the cash shown on the bank's site. Record the answer in `docs/simplefin-notes.md`. Verify by the owner's confirmation
 
 ## 2. Ledger: accounts, balances, sync runs
 
-- [ ] 2.1 Add migration `004_accounts_and_sync` in `ledger-store.ts`: `accounts`, `balances`, `sync_runs`, and `account_id` and `source_id` on `transactions` with a unique index on the pair. Verify with a `node-ledger.test.ts` case that an existing ledger migrates with its rows unchanged
-- [ ] 2.2 Add `LedgerStore` methods to list accounts, set a role and the owed-sign flag, append synced rows for one account with its balance in one transaction, and record a sync run. Verify with tests for: a repeated transaction id stored once, two look-alike transactions both kept, and a failed write leaving the account untouched
-- [ ] 2.3 Store nothing for an account with no role or the role `ignored`. Verify with a test that such an account's rows and balance are refused
-- [ ] 2.4 Run the Workers tests to confirm the Durable Object still passes with migration 004. Verify `npm test` is green
+- [x] 2.1 Add migration `004_accounts_and_sync` in `ledger-store.ts`: `accounts`, `balances`, `sync_runs`, and `account_id` and `source_id` on `transactions` with a unique index on the pair. Verify with a `node-ledger.test.ts` case that an existing ledger migrates with its rows unchanged
+- [x] 2.2 Add `LedgerStore` methods to list accounts, set a role and the owed-sign flag, append synced rows for one account with its balance in one transaction, and record a sync run. Verify with tests for: a repeated transaction id stored once, two look-alike transactions both kept, and a failed write leaving the account untouched
+- [x] 2.3 Store nothing for an account with no role or the role `ignored`. Verify with a test that such an account's rows and balance are refused
+- [x] 2.4 Confirm the specs in `test/` still pass with migration 004 (the Worker and its Durable Object were removed after this plan was written). Verify `npm test` is green
 
 ## 3. The SimpleFIN module
 
@@ -31,9 +31,9 @@
 ## 5. Rules for card accounts
 
 - [ ] 5.1 Pass the account role to the category rules and categorize a payment arriving on a `card` account as `credit-cards`; keep merchant credits as refunds. Bump `CATEGORY_RULES_VERSION`. Verify with tests for both scenarios under "Card payments are not spending", using the payment wording recorded in 1.2
-- [ ] 5.2 Record the amount owed as positive using the per-account flag, defaulting to "negative means owed". Verify with a test for a card that reports owed as negative and one that reports it as positive
-- [ ] 5.3 Make `PURCHASE INTO CORE ACCOUNT` and `REDEMPTION FROM CORE ACCOUNT` rows `transfers`, before any synced row is categorized, and bump `CATEGORY_RULES_VERSION`. Verify with tests that neither counts as spending, income or a deposit, that neither reaches the model, and that a dividend or interest row naming the same sweep bank is still income
-- [ ] 5.4 Record a `cash` account's spendable cash using the per-account choice from 1.4. Verify with a test for an account whose balance includes securities
+- [x] 5.2 Record the amount owed as positive using the per-account flag, defaulting to "negative means owed". Verify with a test for a card that reports owed as negative and one that reports it as positive
+- [x] 5.3 Make `PURCHASE INTO CORE ACCOUNT` and `REDEMPTION FROM CORE ACCOUNT` rows `transfers`, before any synced row is categorized, and bump `CATEGORY_RULES_VERSION`. Verify with tests that neither counts as spending, income or a deposit, that neither reaches the model, and that a dividend or interest row naming the same sweep bank is still income
+- [x] 5.4 Record a `cash` account's spendable cash using the per-account choice from 1.4. Verify with a test for an account whose balance includes securities
 
 ## 6. API
 
