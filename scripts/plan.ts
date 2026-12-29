@@ -5,8 +5,12 @@
 // ledger. `finance-plan help` lists the commands. It shows amounts. It calls
 // no model and sends nothing.
 import { openNodeLedger } from "../node-ledger.js";
-import { runPlanCommand } from "../plan-cli.js";
+import { quietOnClosedPipe, runPlanCommand } from "../plan-cli.js";
 import { toPlanTxs } from "../server.js";
+
+// `finance-plan | head` closes the output early. That is not an error.
+quietOnClosedPipe(process.stdout, () => process.exit(process.exitCode ?? 0));
+quietOnClosedPipe(process.stderr, () => process.exit(process.exitCode ?? 0));
 
 const location = process.env.LEDGER_DB?.trim();
 if (!location) {

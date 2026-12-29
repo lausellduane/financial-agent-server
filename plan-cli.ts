@@ -334,3 +334,16 @@ export function runPlanCommand(
 
   return refuse(`"${command}" is not a finance-plan command.\n\n${PLAN_HELP}`);
 }
+
+// Output that is cut short (`finance-plan | head`) closes the pipe while lines
+// are still being written. Node reports that as an EPIPE error on the stream;
+// unhandled, it ends the command with a stack trace. Any other error is kept.
+export const quietOnClosedPipe = (
+  stream: { on(event: "error", listener: (error: NodeJS.ErrnoException) => void): unknown },
+  exit: () => void,
+): void => {
+  stream.on("error", (error) => {
+    if (error.code === "EPIPE") return exit();
+    throw error;
+  });
+};
