@@ -111,6 +111,23 @@ The ledger starts empty. Upload your statements again through the UI. Uploading 
 
 To restore a copy: stop the service, unzip the copy over `/var/lib/finance/ledger.db` as the `finance` user, remove `ledger.db-wal` and `ledger.db-shm` if they are there, and start the service.
 
+## Settings
+
+The server reads these from its environment. On the hosted server the first six are set by the service and the rest live in `/etc/finance.env`.
+
+| Name | What it does |
+| --- | --- |
+| `PORT`, `HOST` | Where it listens. `HOST=127.0.0.1` keeps it behind the proxy |
+| `LEDGER_DB` | The SQLite file for the ledger. Unset, the ledger is in memory |
+| `ACCESS_REQUIRED` | `1` refuses every request while the two Access values are unset |
+| `LLM_PROVIDER` | `workers-ai` or `ollama` (the default) |
+| `NODE_ENV` | `production` on the server |
+| `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | The Cloudflare Access team and application the sign-in must come from |
+| `CLOUDFLARE_ACCOUNT_ID`, `WORKERS_AI_API_TOKEN` | For Workers AI. The token is a secret |
+| `WORKERS_AI_MODEL` | Only to override the default model |
+| `OLLAMA_HOST`, `OLLAMA_API_KEY`, `OLLAMA_MODEL` | Only with `LLM_PROVIDER=ollama` |
+| `CORS_ORIGIN` | Only for a UI served from another origin during development |
+
 ## Running the same thing on your own computer
 
 ```bash

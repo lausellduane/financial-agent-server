@@ -1,5 +1,4 @@
-import { env, exports } from "cloudflare:workers";
-import { runInDurableObject } from "cloudflare:test";
+import { env, exports, installHarness, runInDurableObject } from "./harness.ts";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -10,7 +9,7 @@ import {
   isPayPalMerchantPurchase,
   parseCategoryAssignments,
 } from "../categories.ts";
-import { LEDGER_MIGRATION, LEDGER_MIGRATIONS, type DateRange } from "../ledger.ts";
+import { LEDGER_MIGRATION, LEDGER_MIGRATIONS, type DateRange } from "../ledger-store.ts";
 import {
   buildIntentMessages,
   formatAnswer,
@@ -40,6 +39,8 @@ const CERTS = `${ISSUER}/cdn-cgi/access/certs`;
 
 let privateKey: Awaited<ReturnType<typeof generateKeyPair>>["privateKey"];
 let jwksBody = "";
+
+installHarness();
 
 const handler = exports.default as {
   fetch(request: Request): Promise<Response>;
@@ -1203,9 +1204,8 @@ describe("ledger migration", () => {
     expect(await stub.updateCategories([{ id: 1, category: "home" }], first.version)).toBe(false);
   });
 
-  it("stores intent per identity and ignores a write after another upload", async () => {
+  it("stores the intent and ignores a write after another upload", async () => {
     const ada = env.LEDGER.get(env.LEDGER.idFromName("ada-intent@example.com"));
-    const bob = env.LEDGER.get(env.LEDGER.idFromName("bob-intent@example.com"));
     const range = { startDate: "2026-01-01", endDate: "2026-01-01" };
     const first = await seed(
       ada,
@@ -1215,7 +1215,6 @@ describe("ledger migration", () => {
     if (!first.ok) throw new Error("seed failed");
     expect(await ada.saveIntent('{"categories":["dining"],"op":"sum"}', first.version)).toBe(true);
     expect((await ada.loadIntent()).intent).toContain("dining");
-    expect((await bob.loadIntent()).intent).toBeNull();
     const next = await seed(
       ada,
       [{ payload: { Description: "SHELL", Amount: "-2.00", Date: "2026-02-01" }, category: "gas/auto" }],
@@ -1819,10 +1818,6 @@ describe("/api spending queries", () => {
     );
     expect(anonymous.status).toBe(401);
     expect((await stub.summary()).count).toBe(20_000);
-    // Another person's clear does not touch this ledger.
-    const otherToken = await tokenFor("someone-else@example.com");
-    expect((await authed("/api/ledger", otherToken, { method: "DELETE" })).status).toBe(200);
-    expect((await stub.summary()).count).toBe(20_000);
 
     const version = await stub.currentVersion();
     const token = await tokenFor(email);
@@ -1854,7 +1849,7 @@ describe("/api spending queries", () => {
     expect(after.body.error).toMatch(/upload a transaction report first/);
   });
 
-  it("nets a refund on the worker and keeps a deposit out of the highest charge", async () => {
+  it("nets a refund through the API and keeps a deposit out of the highest charge", async () => {
     const email = "refund@example.com";
     const uploaded = await upload(
       email,
@@ -1894,7 +1889,9 @@ describe("/api spending queries", () => {
     expect(gas.answer).not.toContain("2460");
     expect(gas.answer).not.toContain("CHIPOTLE");
 
-    // An unsigned export is its own ledger. Uploads to one person append.
+    // Start over for the unsigned export: uploads append, and the sign is
+    // read per upload.
+    await env.LEDGER.get(env.LEDGER.idFromName("deposit-unsigned")).clear();
     const positive = await upload(
       "deposit-unsigned@example.com",
       csvOf([
@@ -1978,7 +1975,7 @@ describe("/api spending queries", () => {
     expect(follow.answer).not.toContain("SHELLFISH");
   });
 
-  it("rejects a reversed date range on the worker", async () => {
+  it("rejects a reversed date range through the API", async () => {
     const email = "dates@example.com";
     expect(
       (

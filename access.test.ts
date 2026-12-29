@@ -4,8 +4,7 @@ import type { NextFunction, Request, Response } from "express";
 import { SignJWT, exportJWK, generateKeyPair } from "jose";
 import { accessMiddleware, accessRequired } from "./access.ts";
 
-// The Node server checks the same Access token the Worker does, once Access
-// is configured. These run the middleware directly, with Cloudflare's key
+// The server checks the Access token once Access is configured. These run the middleware directly, with Cloudflare's key
 // endpoint replaced by a local key.
 const TEAM = "node-test-team";
 const AUD = "node-test-aud";

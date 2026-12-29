@@ -23,42 +23,41 @@ There is no `@claude` issue flow, no automation that starts work from a merged f
 ## Models and tests
 
 - Do not make live AI or model calls in tests. Inject fakes or stubs (see `llm.test.ts` and `setCompleteChatForTests` in `llm.ts`).
-- Leave model defaults unchanged unless Duane asks for a change. That includes `LLM_PROVIDER`, `OLLAMA_MODEL`, `WORKERS_AI_MODEL` / `DEFAULT_WORKERS_AI_MODEL` (`@cf/meta/llama-3.1-8b-instruct-fast`), `WORKERS_AI_TEMPERATURE` (0), `WORKERS_AI_MAX_TOKENS` (2048), and the wrangler `ai` binding.
+- Leave model defaults unchanged unless Duane asks for a change. That includes `LLM_PROVIDER`, `OLLAMA_MODEL`, `WORKERS_AI_MODEL` / `DEFAULT_WORKERS_AI_MODEL` (`@cf/meta/llama-3.1-8b-instruct-fast`), `WORKERS_AI_TEMPERATURE` (0), and `WORKERS_AI_MAX_TOKENS` (2048).
 
 ## Stack
 
-This is the API for a personal finance agent, for one person: Duane. It runs as a Node/Express server on his own Vultr machine. A Cloudflare Worker build of the same modules is still in the repository and is being retired; do not add to it.
+This is the API for a personal finance agent, for one person: Duane. It runs as a Node/Express server on his own Vultr machine, behind Cloudflare Access. There is no Cloudflare Worker build any more.
 
-- **Runtimes:** Node (Express in `server.ts`, default port 4000) and Cloudflare Workers (`worker.ts`). CI uses Node 22. The Worker is a paid-plan Durable Object app (`Ledger`, SQLite storage) with a Workers AI binding. `wrangler.jsonc` sets `workers_dev` and `preview_urls` to false; the UI calls this Worker through a same-origin service binding.
-- **Language:** TypeScript ESM (`"type": "module"` in `package.json`, `module`/`moduleResolution` `nodenext` in `tsconfig.json`). Import local files with a `.js` specifier in production modules (for example `import { onWorkers } from "./access.js"`). Tests often import `.ts` sources directly.
-- **App code:** CSV upload and statement parsing, a ledger, category rules (`CATEGORY_RULES_VERSION` in `categories.ts`), spend/income totals, and a question-answering path that calls an LLM. The model provider is Workers AI on Workers and Ollama on Node, unless `LLM_PROVIDER` overrides it.
-- **Hosted Node server:** the Node listener can also run as the real server (see `deploy/README.md`): `LEDGER_DB` keeps the ledger in a SQLite file, `LLM_PROVIDER=workers-ai` calls Workers AI over its web API, and Access is checked when it is configured or `ACCESS_REQUIRED=1`. The ledger rules for both runtimes are in `ledger-store.ts`.
-- **Auth:** Cloudflare Access JWT checks in `access.ts`. Local Worker secrets are named in `.dev.vars.example`; do not commit `.dev.vars` or real secret values.
-- **Tooling:** `tsx`, `typescript`, `vitest` with `@cloudflare/vitest-plugin`, and `wrangler`. There is no ESLint or Prettier config in this repo.
+- **Runtime:** Node 22.13 or newer (Express in `server.ts`, default port 4000). CI uses Node 22.
+- **Language:** TypeScript ESM (`"type": "module"` in `package.json`, `module`/`moduleResolution` `nodenext` in `tsconfig.json`). Import local files with a `.js` specifier in production modules (for example `import { accessRequired } from "./access.js"`). Tests import `.ts` sources directly.
+- **App code:** CSV upload and statement parsing, a ledger, category rules (`CATEGORY_RULES_VERSION` in `categories.ts`), spend/income totals, and a question-answering path that calls an LLM.
+- **Ledger:** one SQLite database through `node:sqlite`. The rules are in `ledger-store.ts`, the database in `node-ledger.ts`. `LEDGER_DB` names the file; unset, the ledger is in memory. There is one ledger, not one per identity.
+- **Model:** Ollama by default, for local development. The hosted server sets `LLM_PROVIDER=workers-ai`, which calls Workers AI over its web API.
+- **Auth:** Cloudflare Access JWT checks in `access.ts`, enforced when Access is configured or `ACCESS_REQUIRED=1`. Plain local development has no check.
+- **Settings:** read from the environment. `deploy/README.md` lists them. Never commit real values.
+- **Tooling:** `tsx`, `typescript` and `vitest`. There is no ESLint or Prettier config in this repo.
 
-Useful scripts and commands (from `package.json` and CI):
+Useful scripts and commands:
 
-- `npm start` — run the Node server (`tsx server.ts`).
-- `npm run dev:worker` — `wrangler dev`.
-- `npm test`, `npx tsc --noEmit`, and `npm run check:worker` — see below.
+- `npm start` — run the server (`tsx server.ts`).
+- `npm test` and `npx tsc --noEmit` — see below.
 
 ## Test commands
 
-Run these from the repo root after `npm ci` (or `npm install`). CI (`Test` in `.github/workflows/ci.yml`) runs all three, in this order:
+Run these from the repo root after `npm ci`. CI (`Test` in `.github/workflows/ci.yml`) runs both, in this order:
 
 ```bash
 npm test
 npx tsc --noEmit
-npm run check:worker
 ```
 
-- `npm test` runs the Node tests first, then the Workers tests:
-  - Node: `tsx --test` on `workers-ai-text.test.ts`, `parse-csv.test.ts`, `llm.test.ts`, `indexes.test.ts`, `monthly-spend.test.ts`, `spend-cents.test.ts`, `node-spend.test.ts`, `node-ledger.test.ts`, and `access.test.ts`.
-  - Workers: `vitest run`, which loads `vitest.config.ts` and the specs in `test/` (`test/api.spec.ts`, `test/spend.spec.ts`).
-- `npx tsc --noEmit` is the typecheck. There is no `typecheck` npm script; this is the command CI uses. `tsconfig.json` is `strict` (plus `exactOptionalPropertyTypes` and `noUncheckedIndexedAccess`) and excludes `node_modules`, `dist`, `test`, and `**/*.test.ts`.
-- `npm run check:worker` is `wrangler deploy --dry-run --outdir dist`. It bundles the Worker and validates `wrangler.jsonc` without publishing and without Cloudflare credentials.
+- `npm test` runs two sets of tests, both on Node:
+  - `tsx --test` on the `*.test.ts` files in the repo root, listed in the `test` script.
+  - `vitest run` on the specs in `test/` (`test/api.spec.ts`, `test/spend.spec.ts`). These drive the real Express app over HTTP through `test/harness.ts`, with Access switched on.
+- `npx tsc --noEmit` is the typecheck. `tsconfig.json` is `strict` (plus `exactOptionalPropertyTypes` and `noUncheckedIndexedAccess`) and excludes `node_modules`, `dist`, `test`, and `**/*.test.ts`.
 
-All three must pass before you open a PR. If you add a Node test file, also add it to the `tsx --test` list in the `test` script.
+Both must pass before you open a PR. If you add a root test file, also add it to the `tsx --test` list in the `test` script.
 
 ## Code style
 
@@ -67,4 +66,4 @@ Match the file you are editing. Do not reformat unrelated code, and do not add a
 - TypeScript, 2-space indent, double quotes, semicolons.
 - `verbatimModuleSyntax` is on: use `import type` for type-only imports.
 - Prefer named exports, `const` types, and early returns. Keep comments short and only where they explain a non-obvious rule.
-- New tests should follow the nearest existing test file: `node:test` plus `node:assert/strict` for Node tests, Vitest (`describe` / `it` / `expect`) for Workers tests. Stub LLM calls; do not hit a live model.
+- New tests should follow the nearest existing test file: `node:test` plus `node:assert/strict` for the root test files, Vitest (`describe` / `it` / `expect`) for the specs in `test/`. Stub LLM calls; do not hit a live model.

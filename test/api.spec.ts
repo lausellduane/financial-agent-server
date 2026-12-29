@@ -1,4 +1,4 @@
-import { env, exports } from "cloudflare:workers";
+import { env, exports, installHarness } from "./harness.ts";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -8,6 +8,8 @@ const CERTS = `${ISSUER}/cdn-cgi/access/certs`;
 
 let privateKey: Awaited<ReturnType<typeof generateKeyPair>>["privateKey"];
 let jwksBody = "";
+
+installHarness();
 
 const handler = exports.default as {
   fetch(request: Request): Promise<Response>;
@@ -277,17 +279,6 @@ describe("/api with a valid Access JWT", () => {
         biggestPurchase: { name: "Costco", cents: 8620 },
       },
     ]);
-
-    const other = await tokenFor("other-report@example.com");
-    const hidden = await authed("/api/report", other);
-    expect(await hidden.json()).toEqual({
-      loaded: false,
-      count: 0,
-      startDate: null,
-      endDate: null,
-      uploadedAt: null,
-      months: [],
-    });
   });
 
   it("reports a loaded statement with no parseable dates", async () => {
@@ -377,9 +368,9 @@ describe("/api with a valid Access JWT", () => {
     const body = await response.json();
     expect(body).toMatchObject({
       ok: true,
-      runtime: "cloudflare-workers",
+      runtime: "node",
       llm: "workers-ai",
-      ledger: "durable-object",
+      ledger: "memory",
     });
     expect(body).not.toHaveProperty("rows");
     expect(response.headers.get("access-control-allow-origin")).toBeNull();
@@ -397,7 +388,9 @@ describe("/api with a valid Access JWT", () => {
     expect(response.headers.get("access-control-allow-origin")).not.toBe("*");
   });
 
-  it("keeps the same text in two ledgers when it is an email and a subject", async () => {
+  it("serves the one ledger to every signed-in identity", async () => {
+    // This server has one owner and one ledger. Who may sign in is decided by
+    // the Access policy, not by splitting data per identity.
     const shared = "same-person@example.com";
     const asEmail = await signed({ email: shared });
     const asSub = await signed({ sub: shared });
@@ -414,7 +407,8 @@ describe("/api with a valid Access JWT", () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ question: "What was my highest charge?" }),
     });
-    expect(other.status).toBe(400);
+    expect(other.status).toBe(200);
+    expect(((await other.json()) as { answer?: string }).answer).toContain("Costco");
   });
 
   it("rejects an upload with no file", async () => {
@@ -447,17 +441,6 @@ describe("/api with a valid Access JWT", () => {
     const body = (await queried.json()) as { answer?: string };
     expect(body.answer).toContain("Costco");
     expect(body.answer).toContain("86.20");
-
-    const bob = await tokenFor("bob@example.com");
-    const bobQuery = await authed("/api/query", bob, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ question: "What was my highest charge?" }),
-    });
-    expect(bobQuery.status).toBe(400);
-    expect(await bobQuery.json()).toEqual({
-      error: "Please upload a transaction report first.",
-    });
   });
 
   it("rejects an upload larger than 5 MB", async () => {

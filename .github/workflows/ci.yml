@@ -36,8 +36,3 @@ jobs:
 
       - name: Typecheck
         run: npx tsc --noEmit
-
-      # Bundles the Worker without publishing. It stays until the Worker code
-      # is removed from this repository.
-      - name: Worker check
-        run: npm run check:worker
