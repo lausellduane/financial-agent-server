@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { afterEach, test } from "node:test";
 import type { LedgerStore } from "./ledger-store.ts";
 import { setCompleteChatForTests } from "./llm.ts";
 import { openNodeLedger } from "./node-ledger.ts";
-import { runPlanCommand } from "./plan-cli.ts";
+import { quietOnClosedPipe, runPlanCommand } from "./plan-cli.ts";
 import { toPlanTxs } from "./server.ts";
 import { dedupeKeys } from "./statement.ts";
 
@@ -240,4 +241,18 @@ test("help lists the commands, and an unknown command is refused with them", asy
   assert.equal(unknown.code, 1);
   assert.match(unknown.lines.join("\n"), /is not a finance-plan command/);
   close();
+});
+
+test("output cut short ends the command quietly, and other errors are kept", () => {
+  const stream = new EventEmitter();
+  let exits = 0;
+  quietOnClosedPipe(stream, () => {
+    exits += 1;
+  });
+
+  stream.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+  assert.equal(exits, 1);
+
+  assert.throws(() => stream.emit("error", Object.assign(new Error("disk"), { code: "EIO" })), /disk/);
+  assert.equal(exits, 1);
 });
