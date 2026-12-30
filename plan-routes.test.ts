@@ -115,6 +115,8 @@ async function seed(): Promise<LedgerStore> {
       ["2026-11-20", "ACME INC PAYROLL", "2500.00", "income"],
       ["2026-12-04", "ACME INC PAYROLL", "2500.00", "income"],
       ["2026-10-19", "STORE CARD PAYMENT", "-100.00", "credit-cards"],
+      ["2026-10-14", "STREAMCO", "-15.49", "subscriptions"],
+      ["2026-11-14", "STREAMCO", "-15.49", "subscriptions"],
       ["2026-11-19", "STORE CARD PAYMENT", "-100.00", "credit-cards"],
       ["2026-12-05", "BLUE CARD PAYMENT", "-100.00", "credit-cards"],
     ],
@@ -126,8 +128,6 @@ async function seed(): Promise<LedgerStore> {
     [
       ["2026-12-06", "ONLINE PAYMENT - THANK YOU", "100.00", "credit-cards"],
       ["2026-12-08", "GROCER 0412", "-900.00", "groceries"],
-      ["2026-10-14", "STREAMCO", "-15.49", "subscriptions"],
-      ["2026-11-14", "STREAMCO", "-15.49", "subscriptions"],
     ],
     { balance: -125_040, available: 0 },
   );
@@ -180,6 +180,20 @@ test("items are added and the month's totals equal the sum of the items", async 
   assert.deepEqual([byName.get("Pay").status, byName.get("Pay").dates], ["expected", ["2026-12-04", "2026-12-18"]]);
   assert.equal(byName.get("Pay").dueCents, 0);
   assert.deepEqual(plan.body.cardsNeedingPayment.map((card: any) => card.accountId), ["ACT-green"]);
+});
+
+test("an item charged to a card reads as on the card and adds nothing to what is due", async () => {
+  await seed();
+  const club = { name: "Grocer club", kind: "subscription", amountCents: 90_000, schedule: { type: "monthly", days: [8] }, match: "GROCER" };
+  assert.equal((await call("POST", "/api/plan", club)).status, 201);
+  assert.equal((await call("POST", "/api/plan", ELECTRIC)).status, 201);
+  const plan = await call("GET", "/api/plan");
+  const item = plan.body.items.find((one: any) => one.name === "Grocer club");
+  assert.deepEqual([item.status, item.onCard, item.dueCents], ["on-card", "ACT-blue", 0]);
+  const electric = plan.body.items.find((one: any) => one.name === "Electric");
+  assert.deepEqual([electric.status, electric.onCard], ["due", null]);
+  // Only the bill paid from cash is counted.
+  assert.deepEqual(plan.body.totals, { dueCents: 12_000, paidCents: 0 });
 });
 
 test("a card payment needs its card, and a card has one payment", async () => {

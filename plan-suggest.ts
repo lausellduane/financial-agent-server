@@ -99,9 +99,15 @@ function byDate(a: PlanTx, b: PlanTx): number {
 
 // A charge once a month from one merchant, in at least two of the months, for
 // about the same amount.
-function billSuggestions(rows: PlanTx[]): PlanSuggestion[] {
+// A charge made on a card is left out: it is paid through the card's payment,
+// which is its own plan item, so suggesting it would count it twice.
+function billSuggestions(rows: PlanTx[], cardIds: Set<string>): PlanSuggestion[] {
   const spending = rows.filter(
-    (row) => row.outCents > 0 && row.category !== "unknown" && isSpendingCategory(row.category),
+    (row) =>
+      row.outCents > 0 &&
+      row.category !== "unknown" &&
+      isSpendingCategory(row.category) &&
+      !(row.accountId && cardIds.has(row.accountId)),
   );
   const out: PlanSuggestion[] = [];
   for (const group of groupBy(spending, (row) => key(row.merchant)).values()) {
@@ -220,7 +226,8 @@ export function suggestPlan(input: {
   );
   const planned = new Set(live.map((item) => key(item.match)));
 
-  const suggestions = [...billSuggestions(inMonths), ...incomeSuggestions(inMonths)]
+  const cardIds = new Set(input.accounts.filter((account) => account.role === "card").map((account) => account.id));
+  const suggestions = [...billSuggestions(inMonths, cardIds), ...incomeSuggestions(inMonths)]
     .filter((suggestion) => !planned.has(key(suggestion.match)))
     .filter((suggestion) =>
       suggestion.kind === "income"

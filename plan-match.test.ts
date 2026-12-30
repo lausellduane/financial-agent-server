@@ -99,6 +99,39 @@ test("a cash-side payment that also arrives on a synced card is never counted fo
   assert.deepEqual(unpairedCashCardPayments([sent, twin, got], ACCOUNTS), [twin]);
 });
 
+test("a subscription charged to a card is never due from cash: the card's payment covers it", () => {
+  const stream = item(6, { name: "Stream", kind: "subscription", amountCents: 1_549, match: "Streamco", schedule: { type: "monthly", days: [14] } });
+  // Last month's charge was on the card, and this month's has not posted.
+  const before = [tx("2026-11-14", "Streamco", 1_549, "subscriptions", "ACT-blue")];
+  const [waiting] = december([stream], before);
+  assert.equal(waiting?.onCard, "ACT-blue");
+  assert.deepEqual(waiting?.occurrences, [{ date: "2026-12-14", paidCents: null, transactionId: null, paidOn: null }]);
+  assert.deepEqual(dueOccurrences(waiting as NonNullable<typeof waiting>), []);
+
+  // Posted or not, it adds nothing to what is due or paid from cash.
+  const charged = tx("2026-12-14", "Streamco", 1_549, "subscriptions", "ACT-blue");
+  const entries = december([ELECTRIC, stream], [...before, charged]);
+  assert.equal(entries[1]?.paidCents, 1_549);
+  assert.deepEqual(monthTotals(entries), { dueCents: 12_000, paidCents: 0 });
+});
+
+test("the latest charge decides: a bill moved from a card to cash is due from cash again", () => {
+  const stream = item(6, { name: "Stream", kind: "subscription", amountCents: 1_549, match: "Streamco", schedule: { type: "monthly", days: [14] } });
+  const [entry] = december(
+    [stream],
+    [tx("2026-10-14", "Streamco", 1_549, "subscriptions", "ACT-blue"), tx("2026-11-14", "Streamco", 1_549, "subscriptions")],
+  );
+  assert.equal(entry?.onCard, null);
+  assert.deepEqual(dueOccurrences(entry as NonNullable<typeof entry>), [{ date: "2026-12-14", dueCents: 1_549 }]);
+});
+
+test("only a bill or subscription can be on a card, and one with no charge yet is due", () => {
+  const fresh = item(7, { name: "New bill", amountCents: 5_000, match: "Brand New", schedule: { type: "monthly", days: [20] } });
+  const entries = december([fresh, BLUE], [tx("2026-12-06", "Online payment", -25_000, "credit-cards", "ACT-blue")]);
+  assert.deepEqual(entries.map((entry) => entry.onCard), [null, null]);
+  assert.equal(dueOccurrences(entries[0] as NonNullable<(typeof entries)[0]>).length, 1);
+});
+
 test("one transaction marks only one item paid", () => {
   const first = item(1, { name: "Netflix", match: "Netflix", schedule: { type: "monthly", days: [14] } });
   const second = item(2, { name: "Netflix again", match: "Netflix", schedule: { type: "monthly", days: [15] } });

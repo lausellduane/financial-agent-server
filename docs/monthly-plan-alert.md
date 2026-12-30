@@ -26,7 +26,7 @@ Only **confirmed** items count. A suggestion counts for nothing until you confir
 Suggestions come from the ledger by fixed rules. No row and no merchant name is sent to the model.
 
 - Looked at: the last three full months. A month is full when the ledger's first row is on or before its 3rd. With fewer than two, nothing is suggested and the reply says more history is needed.
-- A **bill or subscription**: one merchant, charged once a month in at least two of those months, in a spending category, with every amount within 20% of the smallest. Suggested at the median amount and the usual day. A merchant charged more than once in any month is not suggested.
+- A **bill or subscription**: one merchant, charged once a month in at least two of those months, in a spending category, with every amount within 20% of the smallest. Suggested at the median amount and the usual day. A merchant charged more than once in any month is not suggested. A charge made on a synced card is not suggested either: it leaves your cash through that card's payment, which is its own item, so it would be counted twice.
 - A **payday**: income from one source in at least two of those months, amounts within 20%, arriving every two weeks or on one or two days of the month.
 - **Card payments are never guessed.** Each card account with no payment is listed, and so is each card seen only from the cash side: card payments leaving a cash account, in at least two of the months, that arrive on no synced card. You give the amount.
 - A dismissed merchant is not suggested again. Neither is one already in the plan.
@@ -38,6 +38,7 @@ Matching runs after every sync and every upload that stored rows.
 - A **bill, subscription or payday** is paid by the earliest transaction carrying its match text, in the right direction, dated from 7 days before to 10 days after its day. One transaction pays one item. The amount that posted is recorded; the expected amount stays yours.
 - A **synced card** is paid by payments arriving on that card in the calendar month. Short of its amount, the rest is still due.
 - A **card that is not synced** is paid from the cash side: card payments leaving a cash account that carry its match text, summed over the calendar month. A payment that also arrives on a synced card (same amount, the card's date from 2 days before to 5 days after) is never counted here.
+- A **bill or subscription charged to a synced card** is never due from cash, paid or not, and is left out of the month's totals and the alert. Which account it is charged to is read from its latest charge, so one moved from a card to the cash account is due from cash again. `finance-plan` shows such an item as "charged to" its card.
 - A month you mark `paid` or `skipped` by hand is never overwritten. Clearing the mark gives the month back to matching.
 - Matching records last month and this month. Last month is left alone for an item changed since it ended, so an edit, or pointing an item at a newly synced card, never rewrites an earlier month.
 
@@ -147,7 +148,7 @@ This month's confirmed items with their status, and the month's totals.
 }
 ```
 
-- `status` is `paid`, `part-paid`, `due` or `skipped` for money out, and `received` or `expected` for income. `manual` is `paid` or `skipped` when you set the month by hand.
+- `status` is `paid`, `part-paid`, `due`, `skipped` or `on-card` for money out, and `received` or `expected` for income. `on-card` is a bill or subscription charged to a synced card: `onCard` holds that card's account id (null otherwise) and `dueCents` is 0. `manual` is `paid` or `skipped` when you set the month by hand.
 - `paidBy` is the transaction that paid it (`date`, `description`, `amountCents`) when one transaction did. A card paid by several payments has none.
 - `synced` is `true` or `false` for a card payment and `null` otherwise.
 - `totals` cover money out only. `dueCents` is the sum of the items' `dueCents`. `paidCents` is the sum of their `paidCents`, with a month marked paid by hand counted at its expected amount when no transaction paid it.

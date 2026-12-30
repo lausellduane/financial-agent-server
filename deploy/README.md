@@ -154,7 +154,7 @@ The app does the same through `PUT /api/accounts/:id`. `docs/account-sync.md` de
 
 The daily alert counts only what you have confirmed. Until the app has a plan screen, the plan is kept with `finance-plan` on the server. It shows amounts, so run it yourself in a terminal you trust. It calls no model and sends nothing.
 
-1. **See what the ledger suggests.** Suggestions need two full months of history. Each one shows the charges it came from.
+1. **See what the ledger suggests.** Suggestions need two full months of history. Each one shows the charges it came from. A charge made on a synced card is not suggested: that card's payment covers it.
 
    ```bash
    finance-plan suggestions

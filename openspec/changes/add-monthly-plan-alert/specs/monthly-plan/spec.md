@@ -41,11 +41,15 @@ An `income` item SHALL support being paid on one or two fixed days of the month,
 - **THEN** it falls on the 30th that month
 
 ### Requirement: Suggestions from history
-The system SHALL suggest plan items from the ledger: a charge from the same merchant in at least two of the last three full months with a similar amount, and deposits categorized as income. A suggestion SHALL show what it was based on.
+The system SHALL suggest plan items from the ledger: a charge from the same merchant in at least two of the last three full months with a similar amount, and deposits categorized as income. A charge made on a `card` account SHALL NOT be suggested, because it leaves cash through that card's payment. A suggestion SHALL show what it was based on.
 
 #### Scenario: A recurring subscription
 - **WHEN** the ledger has a charge from one merchant in each of the last three months for the same amount
 - **THEN** a suggested subscription or bill appears with that merchant, that amount, the usual day, and the dates it was seen
+
+#### Scenario: A subscription charged to a card
+- **WHEN** the ledger has a charge from one merchant on a `card` account in each of the last three months for the same amount
+- **THEN** it is not suggested
 
 #### Scenario: A one-off purchase
 - **WHEN** a merchant appears in only one of the last three months
@@ -106,11 +110,15 @@ For each month, a confirmed item SHALL be marked paid when a transaction arrives
 - **THEN** it marks only one of them paid
 
 ### Requirement: A month's totals
-The system SHALL report, for the current month, the total of confirmed outflow items still due and the total already paid.
+The system SHALL report, for the current month, the total of confirmed outflow items still due and the total already paid. A bill or subscription whose latest charge was made on a `card` account SHALL count toward neither total and SHALL never be due, because that card's payment covers it.
 
 #### Scenario: Part of the month is paid
 - **WHEN** a $1,400 mortgage is paid, a $120 bill is due, and $100 of a $250 card payment has been made
 - **THEN** the total paid is $1,500 and the total still due is $270
+
+#### Scenario: A subscription charged to a card
+- **WHEN** a confirmed $15.49 subscription was last charged on a `card` account and has not been charged this month
+- **THEN** it is shown as charged to that card, and the total still due does not include it
 
 ### Requirement: The owner can correct the plan's status
 The owner SHALL be able to mark an item paid or skipped for a month by hand, and undo that.
