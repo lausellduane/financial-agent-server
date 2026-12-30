@@ -68,6 +68,7 @@ export function buildAlertFor(store: LedgerStore, txs: PlanTx[], now: Date, zone
           id: account.id,
           label: accountLabel(account),
           amountCents: account.balance ? account.balance.amountCents : null,
+          balanceDate: account.balance ? account.balance.balanceDate : null,
         })),
       cards: accounts
         .filter((account) => account.role === "card")
