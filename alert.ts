@@ -16,8 +16,9 @@ const NAMED_ITEMS = 4;
 
 export type AlertInputs = {
   // Every account with the role cash. `amountCents` is the spendable cash, or
-  // null when the bank has given no balance.
-  cash: { id: string; label: string; amountCents: number | null }[];
+  // null when the bank has given no balance. `balanceDate` is when the bank
+  // says that balance was read, which can be days before the last sync.
+  cash: { id: string; label: string; amountCents: number | null; balanceDate: string | null }[];
   // Every account with the role card.
   cards: { id: string; label: string }[];
   // The plan for this month and next, from matchPlan. Next month is needed
@@ -44,7 +45,10 @@ export type AlertDueItem = {
 export type AlertFigures = {
   today: string;
   cashCents: number;
-  cashAccounts: { id: string; label: string; amountCents: number | null }[];
+  // The day the cash was read at the bank, in the owner's zone: the oldest
+  // reading when there are several. Null when no balance carries a date.
+  cashAsOf: string | null;
+  cashAccounts: { id: string; label: string; amountCents: number | null; balanceDate: string | null }[];
   // The next confirmed payday, or null when the plan has none.
   nextPayday: string | null;
   // The last day the alert covers.
@@ -129,6 +133,13 @@ export function buildAlert(inputs: AlertInputs, today: string): Alert {
 
   // ---- Cash ----
   const cashCents = inputs.cash.reduce((sum, account) => sum + (account.amountCents ?? 0), 0);
+  let cashAsOf: string | null = null;
+  for (const account of inputs.cash) {
+    if (account.amountCents === null || !account.balanceDate) continue;
+    if (Number.isNaN(Date.parse(account.balanceDate))) continue;
+    const day = localDay(account.balanceDate, inputs.zone);
+    if (cashAsOf === null || day < cashAsOf) cashAsOf = day;
+  }
 
   // ---- The horizon ----
   const paydays = items
@@ -229,20 +240,22 @@ export function buildAlert(inputs: AlertInputs, today: string): Alert {
 
   // ---- Wording ----
   const until = nextPayday ? `payday on ${weekDay(nextPayday)}` : `${weekDay(horizonEnd)}, the end of the month`;
+  // The cash with the day the bank read it, so an old figure is not taken for today's.
+  const cashText = `${money(cashCents)}${cashAsOf ? ` as of ${shortDay(cashAsOf)}` : ""}`;
   let title: string;
   let lead: string;
   if (!hasPlan) {
     title = `Cash ${money(cashCents)}. Plan not confirmed`;
-    lead = `Cash is ${money(cashCents)}.`;
+    lead = `Cash is ${cashText}.`;
   } else if (short) {
     title = `${money(-freeCents)} short before ${nextPayday ? "payday" : "month end"}`;
-    lead = `Cash ${money(cashCents)} does not cover ${money(dueCents)} due before ${until}.`;
+    lead = `Cash ${cashText} does not cover ${money(dueCents)} due before ${until}.`;
   } else if (spokenForPct === null) {
     title = `Cash ${money(cashCents)}, due ${money(dueCents)}`;
-    lead = `Cash is ${money(cashCents)} and ${money(dueCents)} is due before ${until}.`;
+    lead = `Cash is ${cashText} and ${money(dueCents)} is due before ${until}.`;
   } else {
     title = `${spokenForPct}% of cash is spoken for`;
-    lead = `${money(freeCents)} free until ${until}. Cash ${money(cashCents)}, due ${money(dueCents)}.`;
+    lead = `${money(freeCents)} free until ${until}. Cash ${cashText}, due ${money(dueCents)}.`;
   }
   if (stale && lastSuccess) title = `Numbers are from ${shortDay(localDay(lastSuccess, inputs.zone))}`;
   else if (stale) title = "No current numbers";
@@ -295,6 +308,7 @@ export function buildAlert(inputs: AlertInputs, today: string): Alert {
     figures: {
       today,
       cashCents,
+      cashAsOf,
       cashAccounts: inputs.cash,
       nextPayday,
       horizonEnd,

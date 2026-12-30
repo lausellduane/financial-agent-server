@@ -89,12 +89,14 @@ Invented figures. Today is Tuesday, January 12, 2027.
 The notification:
 
 > **52% of cash is spoken for**
-> $2,015 free until payday on Fri, Jan 22. Cash $4,200, due $2,185.
+> $2,015 free until payday on Fri, Jan 22. Cash $4,200 as of Jan 11, due $2,185.
 > Due: Electric $120 (Jan 9, overdue), Mortgage $1,400 (Jan 15), Car payment $415 (Jan 18), Blue Card $250 (Jan 20).
 > Cards this month: charged $901, paid $600. Up $301.
 > Not counted: Store Card (not synced).
 
-With $1,800 of cash instead, the title is "$385 short before payday" and the first line is "Cash $1,800 does not cover $2,185 due before payday on Fri, Jan 22."
+With $1,800 of cash instead, the title is "$385 short before payday" and the first line is "Cash $1,800 as of Jan 11 does not cover $2,185 due before payday on Fri, Jan 22."
+
+"As of" is the day the bank read the balance, in the alert's time zone. SimpleFIN fetches from a bank about once a day, so that day can be a day or two before the alert even when every sync has worked. With more than one `cash` account it is the oldest reading. The title and the private version carry no date.
 
 The notification names the first four due items and counts the rest ("and 2 more"). The preview lists them all. Whole dollars are written without cents.
 
@@ -209,7 +211,7 @@ Today's alert, built from the ledger as it stands. Sends nothing and records not
 ```json
 {
   "title": "52% of cash is spoken for",
-  "body": "$2,015 free until payday on Fri, Jan 22. Cash $4,200, due $2,185.\n…",
+  "body": "$2,015 free until payday on Fri, Jan 22. Cash $4,200 as of Jan 11, due $2,185.\n…",
   "privateTitle": "Cash covers what is due",
   "privateBody": "Something in the plan is overdue. Open the app for today's figures.",
   "warning": null,
@@ -217,7 +219,8 @@ Today's alert, built from the ledger as it stands. Sends nothing and records not
   "figures": {
     "today": "2027-01-12",
     "cashCents": 420000,
-    "cashAccounts": [{ "id": "ACT-...", "label": "Example Bank / Checking (0001)", "amountCents": 420000 }],
+    "cashAsOf": "2027-01-11",
+    "cashAccounts": [{ "id": "ACT-...", "label": "Example Bank / Checking (0001)", "amountCents": 420000, "balanceDate": "2027-01-12T03:59:35.000Z" }],
     "nextPayday": "2027-01-22",
     "horizonEnd": "2027-01-21",
     "dueCents": 218500,

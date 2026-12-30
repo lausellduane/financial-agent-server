@@ -240,7 +240,7 @@ test("the preview is today's alert and records nothing", async () => {
   const preview = run("preview");
   assert.equal(preview.code, 0);
   assert.equal(preview.lines[0], "0% of cash is spoken for");
-  assert.match(preview.lines[1] ?? "", /^\$2,000 free until payday on Fri, Dec 18\. Cash \$2,000, due \$0\./);
+  assert.match(preview.lines[1] ?? "", /^\$2,000 free until payday on Fri, Dec 18\. Cash \$2,000 as of Dec 15, due \$0\./);
   assert.equal(preview.lines.at(-1), "Nothing was sent.");
   assert.equal(store.alertDay("2026-12-15"), null);
   close();

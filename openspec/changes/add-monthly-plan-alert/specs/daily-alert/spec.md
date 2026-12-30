@@ -25,6 +25,17 @@ The alert SHALL compare the cash in all `cash` accounts with the confirmed plan 
 - **WHEN** cash is zero or less
 - **THEN** the alert gives the amounts and no percentage
 
+### Requirement: The cash carries its date
+The alert SHALL give, beside the cash amount, the day the bank read that balance, in the owner's time zone. With more than one `cash` account it SHALL give the oldest reading. The version with no amounts SHALL NOT carry the date.
+
+#### Scenario: A balance read two days ago
+- **WHEN** the latest sync worked today and the bank's balance for the cash account was read two days ago
+- **THEN** the alert gives the cash amount "as of" that earlier day
+
+#### Scenario: A balance with no date
+- **WHEN** no cash balance carries a date
+- **THEN** the alert gives the cash amount with no date
+
 ### Requirement: The horizon is the next payday
 The period the alert covers SHALL end the day before the next confirmed payday. With no confirmed payday, it SHALL end on the last day of the month and the alert SHALL say so.
 

@@ -328,7 +328,8 @@ test("a preview has the text, the warning on its own and the figures, and sends 
   assert.equal(preview.status, 200);
   // Cash is the $2,000 available, not the $9,000 balance. Due before Dec 18: nothing.
   assert.equal(preview.body.figures.cashCents, 200_000);
-  assert.deepEqual(preview.body.figures.cashAccounts, [{ id: "ACT-cash", label: "Example Bank / Checking (0001)", amountCents: 200_000 }]);
+  assert.deepEqual(preview.body.figures.cashAccounts, [{ id: "ACT-cash", label: "Example Bank / Checking (0001)", amountCents: 200_000, balanceDate: NOW.toISOString() }]);
+  assert.equal(preview.body.figures.cashAsOf, "2026-12-15");
   assert.equal(preview.body.figures.nextPayday, "2026-12-18");
   assert.deepEqual(preview.body.figures.dueItems, []);
   assert.equal(preview.body.title, "0% of cash is spoken for");

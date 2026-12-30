@@ -26,11 +26,12 @@ function inputs(over: {
   sync?: AlertInputs["sync"];
   status?: PlanStatus[];
   today?: string;
+  balanceDate?: string | null;
 }): AlertInputs {
   const today = over.today ?? TODAY;
   const txs = over.txs ?? [];
   return {
-    cash: [{ id: "ACT-cash", label: "Checking (0001)", amountCents: over.cashCents === undefined ? 200_000 : over.cashCents }],
+    cash: [{ id: "ACT-cash", label: "Checking (0001)", amountCents: over.cashCents === undefined ? 200_000 : over.cashCents, balanceDate: over.balanceDate ?? null }],
     cards: over.cards ?? CARDS,
     plan: matchPlan({
       items: over.items ?? [PAY, MORTGAGE, BLUE, GREEN],
@@ -309,4 +310,44 @@ test("money is written with separators, and cents only when there are some", () 
   assert.equal(money(5), "$0.05");
   assert.equal(money(-30_000), "-$300");
   assert.equal(money(123_456_789), "$1,234,567.89");
+});
+
+// ---- When the cash was read ----
+
+test("the cash line carries the day the bank read the balance, in the owner's zone", () => {
+  // 03:59 UTC on Dec 14 is still Dec 13 in New York.
+  const alert = buildAlert(inputs({ balanceDate: "2026-12-14T03:59:35.000Z" }), TODAY);
+  assert.equal(alert.figures.cashAsOf, "2026-12-13");
+  assert.match(alert.body, /^\$760 free until payday on Tue, Dec 22\. Cash \$2,000 as of Dec 13, due \$1,240\./);
+  // The title stays short, and the version with no amounts does not change.
+  assert.equal(alert.title, "62% of cash is spoken for");
+  assert.doesNotMatch(alert.privateBody, /as of/);
+
+  const short = buildAlert(inputs({ cashCents: 100_000, balanceDate: "2026-12-14T15:00:00.000Z" }), TODAY);
+  assert.match(short.body, /^Cash \$1,000 as of Dec 14 does not cover /);
+
+  const noPlan = buildAlert(inputs({ items: [], balanceDate: "2026-12-14T15:00:00.000Z" }), TODAY);
+  assert.match(noPlan.body, /Cash is \$2,000 as of Dec 14\./);
+});
+
+test("with no date on the balance the cash line has none, and several accounts give the oldest", () => {
+  const plain = buildAlert(inputs({}), TODAY);
+  assert.equal(plain.figures.cashAsOf, null);
+  assert.doesNotMatch(plain.body, /as of/);
+
+  const base = inputs({});
+  const two = buildAlert(
+    {
+      ...base,
+      cash: [
+        { id: "ACT-cash", label: "Checking (0001)", amountCents: 150_000, balanceDate: "2026-12-15T15:00:00.000Z" },
+        { id: "ACT-save", label: "Savings (0002)", amountCents: 50_000, balanceDate: "2026-12-12T15:00:00.000Z" },
+        // An account with no balance has no reading to date.
+        { id: "ACT-none", label: "Other (0003)", amountCents: null, balanceDate: "2026-12-01T15:00:00.000Z" },
+      ],
+    },
+    TODAY,
+  );
+  assert.equal(two.figures.cashAsOf, "2026-12-12");
+  assert.match(two.body, /Cash \$2,000 as of Dec 12, due/);
 });
