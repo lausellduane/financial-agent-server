@@ -46,7 +46,9 @@ The ledger is not restored. A new commit may have run a migration before failing
 
 The alternative was to keep the decision in the repository's TypeScript and call it from the timer. That would have freshly fetched code deciding, as root, whether to deploy itself. The installed script is the same one until the owner re-runs the setup script.
 
-State is two files under `/var/lib/finance/deploy/`: whether it is on, and the last outcome (time, commit, result, any commit not to retry). `finance-autodeploy on|off|status` reads and writes them.
+State is a few small files: whether it is on, the last outcome and its time, the commit not to retry, and which news has been sent already. `finance-autodeploy on|off|status` reads and writes them.
+
+As built: the state is in `/var/lib/finance-deploy/`, owned by root, not under `/var/lib/finance/`. That folder belongs to the app's user, which could then have turned automatic deploy on or cleared a failed commit. Both commands are files in the repository (`deploy/finance-deploy.sh`, `deploy/finance-autodeploy.sh`) that the setup script copies into `/usr/local/bin`, with this server's choices in `/etc/finance-deploy.conf`, instead of text inside the setup script. That is what lets the tests run them. They are still the same installed copies until the setup script is run again.
 
 **6. Notifications go through the local ntfy, from the script.**
 The script reads the ntfy address, topic and token from `/etc/finance.env` the way `finance-ntfy-phone` already does, and publishes with `curl`. It does not go through the app, which may be the thing that is down. Messages:
@@ -57,7 +59,9 @@ The script reads the ntfy address, topic and token from `/etc/finance.env` the w
 - "master has been ahead of the server for over an hour and GitHub cannot be reached." (default, once per commit)
 - "Automatic deploy is off: the server did not start on abc1234 or def5678. Backup: <path>." (high)
 
-When the deployed range touches `deploy/setup-vultr.sh`, the first message ends "The setup script changed: run it again." Commit titles are public already; no figure from the ledger is ever in a message. With no ntfy configured the script logs and carries on.
+As built there are two more: "abc1234 has waited over an hour for its Test check, so it is not deployed." for a check that never finishes or never starts, and "abc1234 could not be deployed." when `finance-deploy` refuses. The token is given to `curl` on its input, so it is not visible in the machine's list of running commands.
+
+When the deployed range touches a script in `deploy/`, the first message ends "The server's own commands changed: run the setup script again." Commit titles are public already; no figure from the ledger is ever in a message. With no ntfy configured the script logs and carries on.
 
 **7. Opt-in at setup.**
 The setup script installs the pieces only when run with `FINANCE_AUTODEPLOY=1`, and later runs keep the choice, the same pattern as `FINANCE_NTFY_DOMAIN`. Automatic deploy starts in the off state after install and the script says how to turn it on, so installing it and trusting it are two steps.
@@ -86,4 +90,4 @@ To undo: `finance-autodeploy off` stops it at once; disabling the timer removes 
 
 ## Open Questions
 
-- Whether the "held" and "ahead for an hour" messages are worth a notification or belong only in the status. This changes one line of the script, not the design.
+None. Duane confirmed on 2026-12-30 that "held" and "ahead for an hour" are sent as notifications.

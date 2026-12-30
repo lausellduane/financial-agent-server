@@ -20,7 +20,8 @@
 #   - HTTPS for the name through the Caddy that is already there: /api goes
 #     to the service, everything else is the UI's files in /srv/finance-ui;
 #   - a copy of the ledger each night, two weeks kept, in /var/backups/finance;
-#   - `finance-deploy`, which brings the code up to date and restarts.
+#   - `finance-deploy`, which brings the code up to date and restarts, and
+#     goes back to the commit before if the app does not answer.
 #
 # Safe to run again. Run it again if Heimdall's setup-server.sh is ever run
 # again: that rewrites Caddy's file, and this puts the finance part back.
@@ -34,6 +35,11 @@
 # `finance-ntfy-phone`, which you run yourself to make the phone's login. The
 # step stops ntfy and fails if the alert topic can be read or written without
 # a sign-in. Later runs keep ntfy without the variable.
+#
+# For deploys with no one connecting, run it with FINANCE_AUTODEPLOY=1. That
+# installs `finance-autodeploy` and a timer that checks GitHub every five
+# minutes. It is installed switched off: `finance-autodeploy on` starts it.
+# Later runs keep it, and keep whether it is on.
 #
 # Once the name is proxied through Cloudflare, run it again with
 # FINANCE_CLOUDFLARE_ONLY=1. Caddy then answers this name only for requests that
@@ -298,35 +304,60 @@ systemctl enable --now "$NAME-backup.timer" >/dev/null 2>&1
 note "Kept in $backups, on this same server, for two weeks. Vultr's own backups cover losing the server."
 
 say "The update command"
-cat > "/usr/local/bin/$NAME-deploy" <<DEPLOY
-#!/usr/bin/env bash
-# Written by financial-agent-server's deploy/setup-vultr.sh.
-# Brings the finance server up to date with GitHub and restarts it. Run as root.
-set -euo pipefail
-[[ \$EUID -eq 0 ]] || { echo "Run this as root." >&2; exit 1; }
-as_app() { sudo -u "$RUN_AS" -H "\$@"; }
-before="\$(as_app git -C "$code" rev-parse HEAD)"
-as_app git -C "$code" fetch --quiet origin "$BRANCH"
-as_app git -C "$code" merge --quiet --ff-only "origin/$BRANCH"
-after="\$(as_app git -C "$code" rev-parse HEAD)"
-if [[ "\$before" == "\$after" ]]; then echo "Already up to date."; exit 0; fi
-"/usr/local/bin/$NAME-backup"
-( cd "$code" && as_app npm ci --omit=dev --no-audit --no-fund --loglevel=error )
-systemctl restart "$NAME"
-for _ in \$(seq 1 30); do
-  seen="\$(curl -s -o /dev/null -m 3 -w '%{http_code}' "http://127.0.0.1:$PORT/api/report" || true)"
-  if [[ "\$seen" == "401" ]]; then
-    echo "Updated to \$(as_app git -C "$code" log -1 --format='%h %s') and running."
-    exit 0
-  fi
-  sleep 1
-done
-echo "It did not come back after the update. See: journalctl -u $NAME -n 50" >&2
-echo "To go back: sudo -u $RUN_AS git -C $code reset --hard \$before && systemctl restart $NAME" >&2
-exit 1
-DEPLOY
-chmod 755 "/usr/local/bin/$NAME-deploy"
+# Both deploy commands are the repository's own files, copied here. They read
+# this server's choices from one small file.
+slug="$(printf '%s' "$REPO" | sed -E 's#^https://github\.com/##; s#\.git$##')"
+cat > "/etc/$NAME-deploy.conf" <<CONF
+# Written by financial-agent-server's deploy/setup-vultr.sh. Read by
+# $NAME-deploy and $NAME-autodeploy.
+NAME="$NAME"
+RUN_AS="$RUN_AS"
+CODE="$code"
+BRANCH="$BRANCH"
+PORT="$PORT"
+ENVFILE="$envfile"
+BACKUPS="$backups"
+GITHUB_REPO="$slug"
+CONF
+chmod 644 "/etc/$NAME-deploy.conf"
+install -m 755 -o root -g root "$code/deploy/finance-deploy.sh" "/usr/local/bin/$NAME-deploy"
 note "$NAME-deploy"
+
+# ---- Automatic deploy ----
+# Asked for with FINANCE_AUTODEPLOY=1. Later runs keep it, and keep whether it
+# is on. It is installed switched off.
+autodeploy_timer="/etc/systemd/system/$NAME-autodeploy.timer"
+if [[ "${FINANCE_AUTODEPLOY:-}" == "1" || -f "$autodeploy_timer" ]]; then
+  say "Automatic deploy"
+  [[ "$slug" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || fail "automatic deploy needs the code to come from GitHub; FINANCE_REPO is $REPO."
+  install -m 755 -o root -g root "$code/deploy/finance-autodeploy.sh" "/usr/local/bin/$NAME-autodeploy"
+  install -d -o root -g root -m 700 "/var/lib/$NAME-deploy"
+  cat > "/etc/systemd/system/$NAME-autodeploy.service" <<UNIT
+[Unit]
+Description=Deploy the finance server when $BRANCH has a checked commit
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/$NAME-autodeploy run
+UNIT
+  cat > "$autodeploy_timer" <<UNIT
+[Unit]
+Description=Check $BRANCH for the finance server every five minutes
+
+[Timer]
+OnCalendar=*:0/5
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target
+UNIT
+  systemctl daemon-reload
+  systemctl enable --now "$NAME-autodeploy.timer" >/dev/null 2>&1
+  note "$("/usr/local/bin/$NAME-autodeploy" status | head -1)"
+  note "To turn it on or off: $NAME-autodeploy on   /   $NAME-autodeploy off"
+fi
 
 say "The SimpleFIN commands"
 cat > "/usr/local/bin/$NAME-simplefin-claim" <<CLAIM
@@ -598,6 +629,11 @@ if [[ -n "$ntfy_domain" ]]; then
   note "Alerts:        https://$ntfy_domain   (phone steps: deploy/README.md)"
 else
   note "The daily alert is not set up. To add it: FINANCE_NTFY_DOMAIN=ntfy.example.com bash setup-vultr.sh $DOMAIN"
+fi
+if [[ -f "$autodeploy_timer" ]]; then
+  note "Deploys:       $("/usr/local/bin/$NAME-autodeploy" status | head -1)"
+else
+  note "Deploys are by hand ($NAME-deploy). For automatic ones: FINANCE_AUTODEPLOY=1 bash setup-vultr.sh $DOMAIN"
 fi
 if grep -Eq '^WORKERS_AI_API_TOKEN=.+' "$envfile"; then :; else
   note "The model token is not filled in yet. Uploads still work; rows the rules cannot read stay uncategorized."

@@ -15,8 +15,11 @@ There is no `@claude` issue flow, no automation that starts work from a merged f
 ## Merging and deploying
 
 - Never push to `master`, and never force-push.
-- Merge a pull request, or deploy, only when Duane says to in the session, for the pull requests he names. One go-ahead covers those pull requests only.
-- The app runs on Duane's Vultr server, from `master`. After a merge he has approved, `ssh root@SERVER finance-deploy` updates it. [`deploy/README.md`](deploy/README.md) has the rest.
+- Merge a pull request only when Duane says to in the session, for the pull requests he names. One go-ahead covers those pull requests only.
+- `master` is protected: a pull request cannot merge until its `Test` check passes. Do not change that protection.
+- The app runs on Duane's Vultr server, from `master`. While `finance-autodeploy` is on, the server deploys a merge by itself within about ten minutes, once the merge commit's `Test` check passes, and Duane's phone is told. So a merge is a deploy: say so when asking to merge, and check the server afterwards.
+- While it is off or not installed, `ssh root@SERVER finance-deploy` updates the server, and only when Duane says to.
+- A change to a script in `deploy/` reaches the server's commands only when the setup script is run again, which needs Duane's word. [`deploy/README.md`](deploy/README.md) has the rest.
 - Never change repository secrets, and never read or print the values in the server's `/etc/finance.env`.
 - You may create and edit files under `.github/workflows/` when the request needs it.
 
@@ -53,7 +56,7 @@ npx tsc --noEmit
 ```
 
 - `npm test` runs two sets of tests, both on Node:
-  - `tsx --test` on the `*.test.ts` files in the repo root, listed in the `test` script.
+  - `tsx --test` on the `*.test.ts` files in the repo root, listed in the `test` script. `deploy.test.ts` runs the two deploy scripts in `deploy/` with `bash` against a throwaway git repository, with stand-ins for `sudo`, `systemctl`, `npm` and `curl`.
   - `vitest run` on the specs in `test/` (`test/api.spec.ts`, `test/spend.spec.ts`). These drive the real Express app over HTTP through `test/harness.ts`, with Access switched on.
 - `npx tsc --noEmit` is the typecheck. `tsconfig.json` is `strict` (plus `exactOptionalPropertyTypes` and `noUncheckedIndexedAccess`) and excludes `node_modules`, `dist`, `test`, and `**/*.test.ts`.
 
