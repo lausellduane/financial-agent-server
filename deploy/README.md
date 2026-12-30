@@ -241,11 +241,74 @@ If the server is down at 8:00, the alert goes out when it starts, unless that is
 
 The exact menu names in the ntfy app can differ between versions; ntfy's own guide is at <https://docs.ntfy.sh/subscribe/phone/>.
 
+## Deploying
+
+A deploy brings the server to a commit on `master`: it copies the ledger, updates the code, installs what the code needs, restarts, and waits for the app to answer. If the app does not answer, the server goes back to the commit it was running. The ledger is never restored by itself; the copy is there for you.
+
+### By hand
+
+```bash
+ssh root@SERVER_IP finance-deploy
+```
+
+It prints how it ended, and its exit code says the same:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Updated and answering, or already up to date |
+| 1 | Nothing was changed: GitHub could not be reached, or the commit is not one the server can move forward to |
+| 3 | The new commit did not start. The server is back on the previous one and answering |
+| 4 | The new commit did not start, and neither did the previous one. See `journalctl -u finance -n 50`; the copies of the ledger are in `/var/backups/finance` |
+
+`finance-deploy <commit>` deploys exactly that commit, given by its full id. It must be on `master` and ahead of the one running.
+
+### By itself
+
+Run the setup once with `FINANCE_AUTODEPLOY=1` to install it. It is installed switched off.
+
+```bash
+ssh root@SERVER_IP 'FINANCE_AUTODEPLOY=1 bash /root/setup-vultr.sh money.example.com'
+ssh root@SERVER_IP finance-autodeploy on
+```
+
+Every five minutes the server reads the newest commit on `master`. When that is not the commit it runs, it asks GitHub's public API for that commit's `Test` check, and deploys that commit only when the check has finished and passed. Nothing is stored in GitHub and GitHub cannot reach the server: the server asks.
+
+| Command | What it does |
+| --- | --- |
+| `finance-autodeploy status` | On or off, the commit running, what it last did and when, and any commit it will not retry |
+| `finance-autodeploy on` | Start deploying by itself |
+| `finance-autodeploy off` | Stop. `finance-deploy` by hand still works |
+| `finance-autodeploy run` | One check now, which is what the timer does |
+
+With the daily alert set up, each outcome also goes to your phone. A message names a commit and its title and nothing from the ledger.
+
+| Message | What happened | What to do |
+| --- | --- | --- |
+| "Deployed abc1234: title" | That commit is running | Nothing |
+| "... The server's own commands changed: run the setup script again." | The deploy included a change to a script in `deploy/`. A deploy updates the code only; the commands in `/usr/local/bin` come from the setup script | Run the setup script again |
+| "abc1234 is held: its Test check failed." | The server kept what it had. Sent once | Fix it with a new pull request, or re-run the check on GitHub |
+| "abc1234 has waited over an hour for its Test check, so it is not deployed." | The check has not finished, or never started. Sent once | Look at the Actions tab |
+| "master has been ahead of the server for over an hour and GitHub cannot be reached." | The server could not ask. It keeps trying. Sent once | `finance-deploy` by hand if you want it live now |
+| "abc1234 did not start. Back on def5678." | The deploy was undone. That commit is not tried again; a newer one is | `journalctl -u finance -n 50`, then fix it with a new pull request |
+| "Automatic deploy is off: the server did not start on abc1234 or def5678. Backup: ..." | Going back did not work either, so it stopped trying | The app is down. Read the log, and turn it back on with `finance-autodeploy on` once it runs |
+| "abc1234 could not be deployed." | `finance-deploy` refused, usually because the server is on a commit that `master` does not follow | `finance-autodeploy status` |
+
+To go back to an older commit by hand, turn automatic deploy off first, or it will move forward again:
+
+```bash
+finance-autodeploy off
+sudo -u finance git -C /srv/finance reset --hard <commit>
+( cd /srv/finance && sudo -u finance npm ci --omit=dev ) && systemctl restart finance
+```
+
+A change that alters the ledger in a way older code cannot read should say so in its pull request, and be deployed by hand with automatic deploy off: going back cannot undo it.
+
 ## Day to day
 
 | Command | What it does |
 | --- | --- |
-| `ssh root@SERVER_IP finance-deploy` | Updates the server from GitHub and restarts it (takes a copy of the ledger first) |
+| `ssh root@SERVER_IP finance-deploy` | Updates the server from GitHub and restarts it (takes a copy of the ledger first, and goes back if the app does not answer) |
+| `ssh root@SERVER_IP finance-autodeploy status` | Whether the server deploys by itself, and what it last did |
 | `ssh root@SERVER_IP finance-backup` | Copies the ledger now |
 | `ssh root@SERVER_IP finance-accounts` | The synced accounts and their roles |
 | `ssh root@SERVER_IP finance-simplefin-check` | What the banks return, with no amounts |
