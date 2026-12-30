@@ -62,6 +62,7 @@ import {
   normalizeDate,
   parseAmountCents,
   parseCsv,
+  isTransactionRow,
   pickDisplayFields,
   rowNarrative,
   shapeFields,
@@ -543,6 +544,23 @@ export async function removeUploadRepeats(): Promise<number> {
   return removed;
 }
 
+// Removes uploaded rows that are not transactions: the blank lines and notes
+// that uploads stored before they were filtered out. Runs once at start.
+export async function removeNonTransactionRows(): Promise<number> {
+  const store = await nodeStore();
+  const uploads = store.uploadedRowUploads();
+  if (!uploads.size) return 0;
+  const records = store.load().records;
+  const fieldsFor = ruleContext(records);
+  const ids = records
+    .filter((record) => uploads.has(record.id) && !isTransactionRow(record.payload, fieldsFor(record)))
+    .map((record) => record.id);
+  if (!ids.length) return 0;
+  const { removed } = store.removeUploadedRows(ids);
+  if (removed) console.log(`Removed ${removed} uploaded rows that are not transactions.`);
+  return removed;
+}
+
 async function planTxs(): Promise<PlanTx[]> {
   return toPlanTxs((await nodeStore()).load().records);
 }
@@ -843,7 +861,11 @@ app.post(
         return;
       }
 
-      const rows = await parseCsv(rawCsv);
+      // Blank lines and the notes under a bank's export are not stored.
+      const parsed = await parseCsv(rawCsv);
+      const parsedLayout = uploadLayout(parsed);
+      const rows = parsed.filter((row) => isTransactionRow(row, parsedLayout));
+      const ignored = parsed.length - rows.length;
       if (rows.length > MAX_LEDGER_ROWS) {
         res.status(413).json({
           error: `Statement has ${rows.length} rows. The limit is ${MAX_LEDGER_ROWS}.`,
@@ -951,6 +973,7 @@ app.post(
         duplicates: rows.length - added,
         total: saved.total - repeats,
         ...(repeats ? { repeatsRemoved: repeats } : {}),
+        ...(ignored ? { ignored } : {}),
         uncategorized,
         ...(overlap
           ? {
@@ -1280,13 +1303,16 @@ if (isNodeEntry) {
   // Open a ledger file before taking requests, so a bad path stops the
   // service at start instead of failing the first upload.
   if (ledgerLocation() !== ":memory:") {
-    nodeStore().catch((error: unknown) => {
-      console.error(
-        "Could not open the ledger:",
-        error instanceof Error ? error.message : "unknown error",
-      );
-      process.exit(1);
-    });
+    nodeStore()
+      .catch((error: unknown) => {
+        console.error(
+          "Could not open the ledger:",
+          error instanceof Error ? error.message : "unknown error",
+        );
+        process.exit(1);
+      })
+      .then(() => removeNonTransactionRows())
+      .catch(() => console.error("Removing uploaded rows that are not transactions failed."));
   }
   if (host) app.listen(port, host, ready);
   else app.listen(port, ready);

@@ -170,7 +170,7 @@ test("the same transactions fetched again add nothing and are not categorized ag
   h.close();
 });
 
-test("each sync asks from five days before the last success, never more than 90 days", async () => {
+test("each sync asks from five days before the last success, never more than 45 days", async () => {
   let clock = NOW;
   const h = await harness(() => reply([]), () => clock);
   await runSync(h.deps, { manual: false });
@@ -180,18 +180,20 @@ test("each sync asks from five days before the last success, never more than 90 
   clock = new Date(NOW.getTime() + 6 * 3600 * 1000);
   await runSync(h.deps, { manual: false });
   assert.equal(h.windows[1]?.startDate, nowS - 5 * DAY);
-  // After a year off, the window is capped at SimpleFIN's 90 days.
+  // After a year off, the request spans the 45 days SimpleFIN recommends.
   clock = new Date(NOW.getTime() + 365 * DAY * 1000);
   await runSync(h.deps, { manual: false });
   const later = Math.floor(clock.getTime() / 1000);
-  assert.equal(h.windows[2]?.startDate, later - 90 * DAY);
+  assert.equal(h.windows[2]?.startDate, later + DAY - 45 * DAY);
+  assert.equal((h.windows[2]?.endDate ?? 0) - (h.windows[2]?.startDate ?? 0), 45 * DAY);
   h.close();
 });
 
-test("the first fetch walks back until a window is empty, then is not repeated", async () => {
+test("the first fetch walks back until two windows in a row are empty, then is not repeated", async () => {
   const older: Tx[] = [
     { id: "F-60", posted: at(60), amount: "-10.00", description: "OLD A" },
-    { id: "F-120", posted: at(120), amount: "-11.00", description: "OLD B" },
+    // Past one empty window: a single quiet stretch does not end the walk.
+    { id: "F-150", posted: at(150), amount: "-11.00", description: "OLD B" },
   ];
   const h = await harness((window) => {
     if (!window.accountIds) return reply(bothAccounts());
@@ -205,14 +207,16 @@ test("the first fetch walks back until a window is empty, then is not repeated",
   h.windows.length = 0;
   const outcome = await runSync(h.deps, { manual: false });
   assert.equal(outcome.status === "done" && outcome.run.added, 4);
-  // The recent request, then windows 0-90, 90-180 and an empty 180-270.
+  // The recent request, then 45-day windows: 90-135 is empty, 135-180 is
+  // not, and the empty 180-225 and 225-270 end it.
   const history = h.windows.filter((w) => w.accountIds);
-  assert.deepEqual(history.map((w) => w.accountIds), [["ACT-cash"], ["ACT-cash"], ["ACT-cash"]]);
+  assert.equal(history.length, 6);
+  assert.ok(history.every((w) => w.accountIds?.join() === "ACT-cash"));
   assert.deepEqual(
     history.map((w) => [(nowS + DAY - (w.endDate ?? 0)) / DAY, (nowS + DAY - (w.startDate ?? 0)) / DAY]),
-    [[0, 90], [90, 180], [180, 270]],
+    [[0, 45], [45, 90], [90, 135], [135, 180], [180, 225], [225, 270]],
   );
-  assert.equal(h.store.listAccounts().find((a) => a.id === "ACT-cash")?.earliestSynced, "2026-08-31");
+  assert.equal(h.store.listAccounts().find((a) => a.id === "ACT-cash")?.earliestSynced, "2026-08-01");
   // The next sync is one request: the history is not fetched again.
   h.windows.length = 0;
   await runSync(h.deps, { manual: false });
@@ -220,7 +224,7 @@ test("the first fetch walks back until a window is empty, then is not repeated",
   h.close();
 });
 
-test("the first fetch stops at about a year, and an unused account is done after one look", async () => {
+test("the first fetch stops at about a year, and an unused account is done after two looks", async () => {
   // A bank that always has something older to give.
   const h = await harness((window) => {
     if (!window.accountIds) return reply(bothAccounts());
@@ -241,13 +245,13 @@ test("the first fetch stops at about a year, and an unused account is done after
   h.windows.length = 0;
   await runSync(h.deps, { manual: false });
   const history = h.windows.filter((w) => w.accountIds);
-  // Four windows, and the card with no history drops out after the first.
+  // Eight windows, and the card with no history drops out after the second.
   assert.deepEqual(history.map((w) => w.accountIds), [
     ["ACT-cash", "ACT-card"],
-    ["ACT-cash"],
-    ["ACT-cash"],
-    ["ACT-cash"],
+    ["ACT-cash", "ACT-card"],
+    ...Array.from({ length: 6 }, () => ["ACT-cash"]),
   ]);
+  assert.ok(history.every((w) => (w.endDate ?? 0) - (w.startDate ?? 0) === 45 * DAY));
   h.windows.length = 0;
   await runSync(h.deps, { manual: false });
   assert.equal(h.windows.length, 1);

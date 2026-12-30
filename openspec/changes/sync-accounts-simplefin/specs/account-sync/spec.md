@@ -125,6 +125,14 @@ When an account first gets a role of `cash` or `card`, the system SHALL fetch as
 - **WHEN** the aggregator has only about 90 days for an account
 - **THEN** those days are added, the fetch stops there without an error, and older history can still be uploaded
 
+#### Scenario: Requests stay inside the aggregator's recommended range
+- **WHEN** history is fetched, or a sync runs after the server was off for months
+- **THEN** no single request asks for more than 45 days
+
+#### Scenario: A quiet stretch inside the history
+- **WHEN** an account has no transactions for 45 days and has older ones before that
+- **THEN** the older ones are still fetched, and the fetch stops only after 90 days with nothing
+
 ### Requirement: Sync status
 The system SHALL report when the last sync succeeded, the outcome of the last attempt, and any bank connection or account that failed, in words the owner can act on.
 
@@ -168,6 +176,10 @@ CSV upload SHALL keep working as it does today. When an uploaded file is plainly
 #### Scenario: A statement of a synced account
 - **WHEN** the owner uploads a statement whose rows mostly pair with a synced account's rows, or a sync brings rows that pair with a statement uploaded before
 - **THEN** the paired uploaded rows are removed, the synced rows stay, and rows only the statement has stay
+
+#### Scenario: Blank lines and notes under an export
+- **WHEN** an uploaded file has rows with no readable date and no amount, such as blank lines or a bank's closing notes
+- **THEN** those rows are not stored, and the response says how many were left out
 
 #### Scenario: A statement from a bank that is not synced
 - **WHEN** an uploaded statement shares only a few amounts and days with a synced account

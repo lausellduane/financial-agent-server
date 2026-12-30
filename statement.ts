@@ -516,6 +516,16 @@ export function uploadLayout(rows: Record<string, string>[]): UploadLayout {
   return { fields, signed: usesSignedCents(rows, fields.amount) };
 }
 
+// A bank export ends with blank lines and notes, which the parser reads as
+// rows with text in the first column. A row with no readable date and no
+// amount is not a transaction. With neither column known, every row is kept.
+export function isTransactionRow(row: Record<string, string>, layout: UploadLayout): boolean {
+  const { date, amount } = layout.fields;
+  if (!date && !amount) return true;
+  if (date && calendarDate(row[date])) return true;
+  return !!amount && String(row[amount] ?? "").trim() !== "";
+}
+
 export function parseLayout(raw: string | null | undefined): UploadLayout | null {
   if (!raw) return null;
   try {

@@ -25,10 +25,13 @@ const DAY = 86_400;
 // Each window overlaps the last by a few days, as SimpleFIN asks, so a
 // transaction a bank posts late is not missed. Stored ids make that safe.
 export const OVERLAP_DAYS = 5;
-// SimpleFIN returns at most 90 days per request.
-export const WINDOW_DAYS = 90;
+// SimpleFIN recommends at most 45 days per request, and warns past that.
+export const WINDOW_DAYS = 45;
 // The first fetch walks back this many windows: about a year.
-export const MAX_BACKFILL_WINDOWS = 4;
+export const MAX_BACKFILL_WINDOWS = 8;
+// An account's first fetch stops after this many windows in a row with
+// nothing in them: 90 quiet days.
+export const EMPTY_WINDOWS_TO_STOP = 2;
 // SimpleFIN allows about 24 requests a day of each kind. Stay under it.
 export const DAILY_REQUEST_BUDGET = 20;
 
@@ -195,7 +198,7 @@ export async function runSync(deps: SyncDeps, options: { manual: boolean }): Pro
     countRequest(store, started, "general");
     const recent = await deps.fetchAccounts({
       // Never more than one window, however long the server was off.
-      startDate: Math.max(since, nowSeconds - WINDOW_DAYS * DAY),
+      startDate: Math.max(since, nowSeconds + DAY - WINDOW_DAYS * DAY),
       endDate: nowSeconds + DAY,
     });
     problems.push(...problemsFrom(recent));
@@ -224,7 +227,8 @@ export async function runSync(deps: SyncDeps, options: { manual: boolean }): Pro
     for (const account of recent.accounts) collect(account);
 
     // The first fetch: an account that has never been fetched in full gets
-    // its history, a window at a time, until a window comes back empty.
+    // its history, a window at a time, until two windows in a row come back
+    // empty.
     const firstFetch = enabled.filter(
       (account) =>
         reported.has(account.id) &&
@@ -235,6 +239,7 @@ export async function runSync(deps: SyncDeps, options: { manual: boolean }): Pro
     if (firstFetch.length) {
       let wanted = firstFetch.map((account) => account.id);
       let complete = true;
+      const emptyRuns = new Map<string, number>();
       for (let step = 0; step < MAX_BACKFILL_WINDOWS && wanted.length; step += 1) {
         if (readCount(store, started).account >= DAILY_REQUEST_BUDGET) {
           complete = false;
@@ -264,7 +269,9 @@ export async function runSync(deps: SyncDeps, options: { manual: boolean }): Pro
         for (const account of older.accounts) {
           if (!wanted.includes(account.id) || olderFailed.has(account.id)) continue;
           collect(account);
-          if (postedTransactions(account).length) stillGoing.push(account.id);
+          const empty = postedTransactions(account).length ? 0 : (emptyRuns.get(account.id) ?? 0) + 1;
+          emptyRuns.set(account.id, empty);
+          if (empty < EMPTY_WINDOWS_TO_STOP) stillGoing.push(account.id);
         }
         wanted = stillGoing;
       }

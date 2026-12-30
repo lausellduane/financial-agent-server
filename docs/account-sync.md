@@ -53,7 +53,7 @@ Sets what an account is used for, or how its balance is read. Send any of:
 
 The reply is `{ "account": { ... } }`, the account as it now is, in the shape above.
 
-Setting a role fetches nothing by itself. The next sync brings a newly enabled account's history, about 90 days of it. Setting `ignored` stops anything more being stored, and leaves the rows already stored.
+Setting a role fetches nothing by itself. The next sync brings a newly enabled account's history, about 90 days of it. It is fetched 45 days at a time, the most SimpleFIN recommends for one request, and stops after two windows in a row with nothing in them. Setting `ignored` stops anything more being stored, and leaves the rows already stored.
 
 | Reply | When |
 | --- | --- |
@@ -152,6 +152,14 @@ When rows were removed this way, the reply says so, and `added`, `duplicates` an
 ```json
 { "added": 1, "duplicates": 4, "total": 5, "repeatsRemoved": 4 }
 ```
+
+Rows with no readable date and no amount are not transactions: blank lines, and the notes a bank puts under its export. They are not stored, and the reply counts them:
+
+```json
+{ "added": 98, "duplicates": 0, "total": 98, "ignored": 12 }
+```
+
+Rows like that stored by earlier uploads are removed when the server starts.
 
 When rows the upload kept are dated on or after the earliest synced day of any account, the reply also has:
 
