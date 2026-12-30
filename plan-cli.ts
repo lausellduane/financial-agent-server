@@ -124,8 +124,11 @@ export function runPlanCommand(
       const item = entry.item;
       const due = dueOccurrences(entry).reduce((sum, one) => sum + one.dueCents, 0);
       let state: string;
+      const card = entry.onCard ? accounts.find((account) => account.id === entry.onCard) : undefined;
       if (entry.manual) state = `marked ${entry.manual} by hand`;
-      else if (item.kind === "income") {
+      else if (entry.onCard) {
+        state = `charged to ${card ? accountLabel(card) : "a card"}, so it is not counted: the card's payment covers it`;
+      } else if (item.kind === "income") {
         const got = entry.occurrences.filter((one) => one.paidCents !== null).length;
         state = `${got} of ${entry.occurrences.length} received`;
       } else if (due === 0) state = `paid ${money(entry.paidCents)}${entry.paidOn ? ` on ${shortDay(entry.paidOn)}` : ""}`;

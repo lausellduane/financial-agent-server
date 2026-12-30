@@ -55,13 +55,13 @@ async function ledger() {
       ["2026-11-20", "ACME INC PAYROLL", "2500.00", "income"],
       ["2026-12-04", "ACME INC PAYROLL", "2500.00", "income"],
       ["2026-10-19", "STORE CARD PAYMENT", "-100.00", "credit-cards"],
+      ["2026-10-14", "STREAMCO", "-15.49", "subscriptions"],
+      ["2026-11-14", "STREAMCO", "-15.49", "subscriptions"],
       ["2026-11-19", "STORE CARD PAYMENT", "-100.00", "credit-cards"],
     ],
     { balance: 900_000, available: 200_000 },
   );
   add(store, "ACT-blue", [
-    ["2026-10-14", "STREAMCO", "-15.49", "subscriptions"],
-    ["2026-11-14", "STREAMCO", "-15.49", "subscriptions"],
     ["2026-12-06", "ONLINE PAYMENT - THANK YOU", "100.00", "credit-cards"],
   ]);
   store.recordSyncRun({ startedAt: "2026-12-15T12:56:00.000Z", finishedAt: "2026-12-15T12:56:04.000Z", outcome: "ok", added: 16, problems: [], manual: false });
@@ -126,6 +126,19 @@ test("a suggestion is confirmed as is or with changes, or dismissed for good", a
   assert.match(second.run("confirm", id, "100", "45").lines.join("\n"), /schedule is monthly/);
   assert.equal(second.store.listPlanItems().filter((item) => item.state === "confirmed").length, 0);
   second.close();
+});
+
+test("an item charged to a card is shown as covered by the card's payment", async () => {
+  const { store, run, close } = await ledger();
+  add(store, "ACT-blue", [["2026-11-09", "PODCASTCO", "-7.00", "subscriptions"]]);
+  assert.equal(run("add", "subscription", "Podcasts", "7", "9", "PODCASTCO").code, 0);
+  const text = run().lines.join("\n");
+  assert.match(
+    text,
+    /Podcasts: \$7 on the 9th \(subscription\)\. charged to Example Card Bank \/ Blue Card \(0002\), so it is not counted: the card's payment covers it/,
+  );
+  assert.match(text, /Still due: \$0\. Paid: \$0\./);
+  close();
 });
 
 test("a card's payment is set by its number, changed the same way, and matched at once", async () => {

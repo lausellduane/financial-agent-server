@@ -38,6 +38,10 @@ export type PlanItemMonth = {
   transactionId: number | null;
   paidOn: string | null;
   manual: "paid" | "skipped" | null;
+  // A bill or subscription whose latest charge was made on a synced card: that
+  // card's id. It is paid through the card's payment, so it is never due from
+  // cash. Null for everything else.
+  onCard: string | null;
 };
 
 function isOutflow(item: PlanItem): boolean {
@@ -104,6 +108,18 @@ export function matchPlan(input: {
     (input.status ?? []).map((status) => [`${status.itemId}:${status.month}`, status.manual]),
   );
   const unpaired = unpairedCashCardPayments(input.txs, input.accounts);
+  const role = roleOf(input.accounts);
+  // The card a bill or subscription is charged to, read from its latest charge.
+  const chargedTo = (item: PlanItem): string | null => {
+    if (item.kind !== "bill" && item.kind !== "subscription") return null;
+    let latest: PlanTx | null = null;
+    for (const tx of input.txs) {
+      if (!tx.date || tx.outCents <= 0 || !rowMatches(tx, item.match)) continue;
+      if (!latest || tx.date > latest.date || (tx.date === latest.date && tx.id > latest.id)) latest = tx;
+    }
+    return latest && role(latest.accountId) === "card" ? latest.accountId : null;
+  };
+  const cardOf = new Map(items.map((item) => [item.id, chargedTo(item)]));
   const used = new Set<number>(input.taken ?? []);
   const result: PlanItemMonth[] = [];
   const pending: { entry: PlanItemMonth; occurrence: PlanOccurrence }[] = [];
@@ -119,6 +135,7 @@ export function matchPlan(input: {
         transactionId: null,
         paidOn: null,
         manual: manual.get(`${item.id}:${month}`) ?? null,
+        onCard: cardOf.get(item.id) ?? null,
       };
       result.push(entry);
       if (item.kind === "card-payment") {
@@ -180,11 +197,11 @@ export function matchPlan(input: {
   return result;
 }
 
-// What is still due for an item in a month: nothing when the owner marked it,
-// the remainder for a card, and the expected amount for each unpaid
-// occurrence otherwise. Income is never due.
+// What is still due from cash for an item in a month: nothing when the owner
+// marked it or it is charged to a card, the remainder for a card payment, and
+// the expected amount for each unpaid occurrence otherwise. Income is never due.
 export function dueOccurrences(entry: PlanItemMonth): { date: string; dueCents: number }[] {
-  if (entry.manual || !isOutflow(entry.item)) return [];
+  if (entry.manual || entry.onCard || !isOutflow(entry.item)) return [];
   if (entry.item.kind === "card-payment") {
     const date = entry.occurrences[0]?.date;
     const left = entry.item.amountCents - entry.paidCents;
@@ -202,7 +219,8 @@ export function monthTotals(entries: PlanItemMonth[]): { dueCents: number; paidC
   let dueCents = 0;
   let paidCents = 0;
   for (const entry of entries) {
-    if (!isOutflow(entry.item)) continue;
+    // An item charged to a card left cash through the card's payment.
+    if (!isOutflow(entry.item) || entry.onCard) continue;
     dueCents += dueOccurrences(entry).reduce((sum, due) => sum + due.dueCents, 0);
     paidCents +=
       entry.manual === "paid" && entry.paidCents === 0 ? entry.item.amountCents : entry.paidCents;

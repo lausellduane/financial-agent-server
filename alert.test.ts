@@ -103,6 +103,17 @@ test("an unpaid item from earlier this month is still due and named as overdue",
   assert.equal(skipped.figures.dueCents, 100_000);
 });
 
+test("a subscription charged to a card is left out of what is due", () => {
+  const stream = item(6, { name: "Stream", kind: "subscription", amountCents: 1_549, match: "Streamco", schedule: { type: "monthly", days: [3] } });
+  const charge = tx("2026-11-03", "Streamco", 1_549, "subscriptions", "ACT-blue");
+  const onCard = buildAlert(inputs({ items: [PAY, MORTGAGE, stream], txs: [charge] }), TODAY);
+  assert.equal(onCard.figures.dueCents, 100_000);
+  assert.doesNotMatch(onCard.body, /Stream/);
+  // The same subscription paid from cash is due, and overdue.
+  const fromCash = buildAlert(inputs({ items: [PAY, MORTGAGE, stream], txs: [tx("2026-11-03", "Streamco", 1_549, "subscriptions")] }), TODAY);
+  assert.equal(fromCash.figures.dueCents, 101_549);
+});
+
 test("a part-paid card counts its remainder", () => {
   const alert = buildAlert(inputs({ txs: [tx("2026-12-05", "Payment Thank You", -10_000, "credit-cards", "ACT-blue")] }), TODAY);
   assert.equal(alert.figures.dueCents, 114_000);

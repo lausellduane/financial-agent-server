@@ -63,8 +63,9 @@ function itemView(entry: PlanItemMonth, txs: Map<number, PlanTx>) {
   const due = dueOccurrences(entry);
   const dueCents = due.reduce((sum, one) => sum + one.dueCents, 0);
   const paying = entry.transactionId === null ? undefined : txs.get(entry.transactionId);
-  let status: "paid" | "skipped" | "part-paid" | "due" | "received" | "expected";
+  let status: "paid" | "skipped" | "part-paid" | "due" | "received" | "expected" | "on-card";
   if (entry.manual) status = entry.manual;
+  else if (entry.onCard) status = "on-card";
   else if (entry.item.kind === "income") status = entry.occurrences.every((one) => one.paidCents !== null) ? "received" : "expected";
   else if (dueCents === 0) status = "paid";
   else status = entry.paidCents > 0 ? "part-paid" : "due";
@@ -77,6 +78,8 @@ function itemView(entry: PlanItemMonth, txs: Map<number, PlanTx>) {
     occurrences: entry.occurrences,
     status,
     manual: entry.manual,
+    // The synced card a bill or subscription is charged to, or null.
+    onCard: entry.onCard,
     paidCents: entry.paidCents,
     dueCents,
     paidOn: entry.paidOn,

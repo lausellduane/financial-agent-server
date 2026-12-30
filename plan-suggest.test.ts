@@ -18,11 +18,11 @@ afterEach(() => setCompleteChatForTests(null));
 
 test("a charge in each of the last three months for the same amount is suggested", () => {
   const result = suggest([
-    tx("2026-09-14", "Netflix", 1549, "subscriptions", "ACT-blue"),
-    tx("2026-10-14", "Netflix", 1549, "subscriptions", "ACT-blue"),
-    tx("2026-11-15", "Netflix", 1549, "subscriptions", "ACT-blue"),
+    tx("2026-09-14", "Netflix", 1549, "subscriptions"),
+    tx("2026-10-14", "Netflix", 1549, "subscriptions"),
+    tx("2026-11-15", "Netflix", 1549, "subscriptions"),
     // This month is not a full month and is not looked at.
-    tx("2026-12-14", "Netflix", 9999, "subscriptions", "ACT-blue"),
+    tx("2026-12-14", "Netflix", 9999, "subscriptions"),
   ]);
   assert.equal(result.enoughHistory, true);
   assert.deepEqual(result.months, ["2026-09", "2026-10", "2026-11"]);
@@ -40,6 +40,19 @@ test("a charge in each of the last three months for the same amount is suggested
       ],
     },
   ]);
+});
+
+test("a charge made on a card is not suggested: the card's payment covers it", () => {
+  const result = suggest([
+    tx("2026-09-14", "Netflix", 1549, "subscriptions", "ACT-blue"),
+    tx("2026-10-14", "Netflix", 1549, "subscriptions", "ACT-blue"),
+    tx("2026-11-15", "Netflix", 1549, "subscriptions", "ACT-blue"),
+    // The same kind of charge from cash is still suggested.
+    tx("2026-09-20", "Gym", 3000, "subscriptions"),
+    tx("2026-10-20", "Gym", 3000, "subscriptions"),
+    tx("2026-11-20", "Gym", 3000, "subscriptions"),
+  ]);
+  assert.deepEqual(result.suggestions.map((one) => one.name), ["Gym"]);
 });
 
 test("a merchant seen in one month is not suggested", () => {
