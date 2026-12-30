@@ -3,7 +3,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, afterEach, before, beforeEach, test } from "node:test";
 import { setCompleteChatForTests } from "./llm.ts";
-import { app, resetMemoryLedgerForTests, setSimplefinForTests } from "./server.ts";
+import { app, nodeLedgerForTests, removeNonTransactionRows, resetMemoryLedgerForTests, setSimplefinForTests } from "./server.ts";
 import { SimplefinError, readAccountSet, type FetchWindow } from "./simplefin.ts";
 
 // Invented credentials. Nothing here is a real token.
@@ -366,6 +366,50 @@ test("an upload with nothing synced has no warning", async () => {
   const plain = await upload(["Date,Description,Amount", `${day(2)},PUBLIX,-12.00`].join("\n"));
   assert.equal(plain.status, 200);
   assert.equal(plain.body.syncedOverlap, undefined);
+});
+
+// A bank's export ends with a blank line and notes that land in the first column.
+const withFooter = () =>
+  [
+    "Date,Description,Amount",
+    `${day(2)},PUBLIX,-12.00`,
+    `${day(3)},PENDING CHARGE,`,
+    ",,",
+    '"The data and information in this file is provided for your convenience."',
+    '"Date downloaded 12/29/2026"',
+  ].join("\n");
+
+test("an upload does not store blank lines or the notes under the export", async () => {
+  const result = await upload(withFooter());
+  assert.equal(result.status, 200);
+  // The dated row with no amount is kept: it has a date.
+  assert.equal(result.body.added, 2);
+  assert.equal(result.body.total, 2);
+  assert.equal(result.body.ignored, 3);
+  const plain = await upload(["Date,Description,Amount", `${day(4)},KROGER,-9.00`].join("\n"));
+  assert.equal(plain.body.ignored, undefined);
+});
+
+test("rows stored before uploads were filtered are removed, and nothing else", async () => {
+  const { store } = await nodeLedgerForTests();
+  const layout = { fields: { date: "Date", description: "Description", amount: "Amount" }, signed: true };
+  const stored = store.append(
+    [
+      { payload: { Date: day(2), Description: "PUBLIX", Amount: "-12.00" }, category: "groceries", key: "a", copy: 1 },
+      { payload: {}, category: "other", key: "b", copy: 1 },
+      { payload: { Date: "The data and information in this file is provided for your convenience." }, category: "other", key: "c", copy: 1 },
+    ],
+    { startDate: null, endDate: null },
+    null,
+    1000,
+    layout,
+  );
+  assert.equal(stored.ok && stored.added, 3);
+  assert.equal(await removeNonTransactionRows(), 2);
+  const left = store.load().records;
+  assert.deepEqual(left.map((record) => record.payload.Description), ["PUBLIX"]);
+  // A second pass finds nothing.
+  assert.equal(await removeNonTransactionRows(), 0);
 });
 
 test("on a hosted server, every sync route refuses a request with no sign-in", async () => {

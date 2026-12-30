@@ -54,6 +54,8 @@ A normal sync asks for the period from the last successful sync minus 5 days to 
 
 As built: a normal sync is one request for all accounts. The first fetch asks for the accounts that still need it together, one request per 90-day window, and an account drops out once a window returns nothing for it. Whether an account's first fetch is finished is kept apart from its earliest synced date, so a card with no transactions is not fetched in full again at every sync. Request counts are kept per UTC day, with a budget of 20 of each kind against SimpleFIN's 24.
 
+Changed on 2026-12-30: the first real sync came back with SimpleFIN's warning that a request over 45 days "may be capped" in future. Every request now spans at most 45 days. The first fetch walks back up to eight such windows, and an account drops out after two windows in a row with nothing in them, which is the same 90 quiet days as before.
+
 **7. Posted transactions only.**
 `pending=1` is not sent. A pending transaction's id and amount can change when it posts. Balances from the bank already include what is pending.
 

@@ -7,6 +7,11 @@
 // ledger's own user, with LEDGER_DB naming the ledger. It shows no amounts.
 // Setting a role stores nothing by itself: the next sync fetches the history.
 import { openNodeLedger } from "../node-ledger.js";
+import { quietOnClosedPipe } from "../plan-cli.js";
+
+// `finance-accounts | head` closes the pipe early: stop without a stack trace.
+quietOnClosedPipe(process.stdout, () => process.exit(process.exitCode ?? 0));
+quietOnClosedPipe(process.stderr, () => process.exit(process.exitCode ?? 0));
 
 const location = process.env.LEDGER_DB?.trim();
 if (!location) {
