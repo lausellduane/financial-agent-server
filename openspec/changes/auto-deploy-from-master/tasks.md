@@ -37,4 +37,4 @@
 - [x] 6.1 Confirm with Duane that two-factor sign-in is on for the GitHub account
 - [x] 6.2 Deploy the build by hand and re-run the setup script with `FINANCE_AUTODEPLOY=1`, on Duane's word
 - [x] 6.3 Prove going back on a private copy of the checkout, not the live service
-- [ ] 6.4 Turn it on and prove it with a harmless pull request: the notification arrives and the server changes commit
+- [x] 6.4 Turn it on and prove it with a harmless pull request: the notification arrives and the server changes commit
